@@ -1,6 +1,8 @@
 import io
 import logging
-from typing import List, Dict
+import random
+from pathlib import Path
+from typing import List, Dict, Optional
 import requests
 from PIL import Image
 import instaloader
@@ -9,6 +11,28 @@ from config.settings import HTTP_HEADERS
 from service.intel_extractor.db import is_post_seen
 
 logger = logging.getLogger("IntelScraper")
+PROXY_LIST_PATH = Path(__file__).resolve().parents[2] / "proxy-list.txt"
+MAX_PROXY_ATTEMPTS = 10
+
+
+def load_proxies() -> List[str]:
+    """Load non-empty, non-comment proxy URLs from proxy-list.txt."""
+    if not PROXY_LIST_PATH.exists():
+        return []
+    proxies = []
+    for line in PROXY_LIST_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            proxies.append(line)
+    return proxies
+
+
+def _set_loader_proxy(loader: instaloader.Instaloader, proxy: Optional[str]) -> None:
+    """Configure or clear proxy on the Instaloader session."""
+    if proxy:
+        loader.context._session.proxies = {"http": proxy, "https": proxy}
+    else:
+        loader.context._session.proxies = {}
 
 
 def build_instaloader() -> instaloader.Instaloader:
@@ -59,10 +83,27 @@ def scrape_profile(loader: instaloader.Instaloader, username: str, max_recent: i
     Completely zero login required. Never accesses restricted story endpoints.
     """
     items = []
-    try:
-        profile = instaloader.Profile.from_username(loader.context, username)
-    except Exception as e:
-        print(f"  [-] Profile @{username} unavailable: {e}")
+    proxies = load_proxies()
+    candidates: List[Optional[str]] = []
+    if proxies:
+        sampled = random.sample(proxies, min(len(proxies), MAX_PROXY_ATTEMPTS))
+        candidates.extend(sampled)
+    candidates.append(None)
+
+    profile = None
+    last_err = None
+    for proxy in candidates:
+        _set_loader_proxy(loader, proxy)
+        try:
+            profile = instaloader.Profile.from_username(loader.context, username)
+            break
+        except Exception as e:
+            last_err = e
+            if proxy:
+                logger.debug("  [!] Proxy %s failed for @%s: %s", proxy, username, e)
+
+    if profile is None:
+        print(f"  [-] Profile @{username} unavailable: {last_err}")
         return []
 
     try:
