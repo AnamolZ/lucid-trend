@@ -19,6 +19,7 @@ from service.tursodb.client import TursoDBService
 from service.posts.insert_posts import insert_posts
 from service.export.static_baker import bake_static_payloads
 from service.emails.notify_subscriber import notify_subscribers
+from service.instagram.publisher import publish_articles_to_instagram
 from service.cleanup.temp_cleaner import clean_temp_directory
 from config.logging_config import setup_logging
 from config.model_pool import get_active_model, get_active_key, coordinator
@@ -122,6 +123,7 @@ async def run_pipeline(target_category: str = None) -> bool:
             return False
 
         await safe_execute("NotifySubscribers", notify_subscribers, articles)
+        await safe_execute("InstagramPublish", publish_articles_to_instagram, articles)
 
         turso_service = TursoDBService()
         existing_posts = await safe_execute("FetchPosts", turso_service.fetch_all_posts)
