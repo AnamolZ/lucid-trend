@@ -212,6 +212,30 @@ jobs:
           sleep 15
           uv run python -c "from service.notifications.push_service import send_latest_dispatches_push; count = send_latest_dispatches_push(limit=1); print(f'Dispatched rich push for {count} articles.')"
 
+      - name: Publish Latest Dispatch to Instagram
+        if: steps.deploy_cdn.outputs.has_changes == 'true'
+        working-directory: lucid-trend
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_POOL: ${{ secrets.GEMINI_API_KEY_POOL }}
+        run: |
+          uv run python -c "
+          import json
+          from service.instagram.publisher import publish_articles_to_instagram
+
+          with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
+              posts = json.load(f).get('posts', [])
+          if posts:
+              latest = dict(posts[0])
+              img = (latest.get('image_url') or '').strip()
+              if not img.startswith(('http://', 'https://')) and latest.get('id'):
+                  latest['image_url'] = f'https://newspluk.com/images/{latest[\"id\"]}.jpg'
+              count = publish_articles_to_instagram([latest])
+              print(f'[InstagramPublish] Published {count} post(s) to Instagram.')
+          "
+
       - name: Prune Old Vercel Deployments (Retain Live + 1 Rollback)
         if: steps.deploy_cdn.outputs.has_changes == 'true'
         working-directory: lucid-trend

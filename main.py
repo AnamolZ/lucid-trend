@@ -127,13 +127,6 @@ async def run_pipeline(target_category: str = None) -> bool:
         turso_service = TursoDBService()
         existing_posts = await safe_execute("FetchPosts", turso_service.fetch_all_posts)
         if existing_posts:
-            posts_by_id = {p.get("id"): p for p in existing_posts if p.get("id")}
-            ig_articles = [posts_by_id.get(doc.get("id"), doc) for doc in inserted_docs]
-        else:
-            ig_articles = inserted_docs
-
-        await safe_execute("InstagramPublish", publish_articles_to_instagram, ig_articles)
-        if existing_posts:
             duplicates = await safe_execute("DuplicateDetection", detect_duplicates, existing_posts)
             if duplicates:
                 await safe_execute("RemoveTursoDuplicates", turso_service.remove_duplicate_posts, duplicates)
