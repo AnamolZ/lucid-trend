@@ -220,6 +220,8 @@ jobs:
           PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_POOL: ${{ secrets.GEMINI_API_KEY_POOL }}
+          GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEYS: ${{ secrets.GEMINI_API_KEY_POOL }}
         run: |
           uv run python -c "
           import json
