@@ -22,7 +22,10 @@ def _generate_caption(article: Dict[str, Any]) -> str:
     """Generate a concise Instagram caption with hashtags using Gemini, with a static fallback."""
     title = (article.get("title") or "").strip()
     summary = (article.get("summary") or article.get("content") or "").strip()
-    category = (article.get("category") or "News").strip()
+    raw_cat = article.get("category") or "News"
+    if isinstance(raw_cat, list):
+        raw_cat = raw_cat[0] if raw_cat else "News"
+    category = str(raw_cat).strip() or "News"
 
     fallback = f"{title}\n\n{summary[:300]}\n\n#{category.replace(' ', '')} #News #Trending #Update"
     api_key = os.getenv("GOOGLE_API_KEY") or get_active_key()

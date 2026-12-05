@@ -266,7 +266,7 @@ flowchart TD
         SendFCM --> FCMService --> Topic
     end
     
-    subgraph MobileClients ["NewsPluk Mobile Application (iOS / Android)"]
+    subgraph MobileClients ["News Macro Mobile Application (iOS / Android)"]
         Capacitor["@capacitor/push-notifications"]
         Channel["Android Channel: 'dispatches' (High Priority)"]
         AppOpen["User Tap -> Deep Links to /{post_id}"]
@@ -279,7 +279,7 @@ flowchart TD
 
 ### Push Payload Structure
 - **Topic**: `all_news` (configurable via `FIREBASE_NOTIFICATION_TOPIC`).
-- **Notification Header**: `title: "NewsPluk | New Dispatch Published"`, `body: "<Article Title>"`.
+- **Notification Header**: `title: "News Macro | New Dispatch Published"`, `body: "<Article Title>"`.
 - **Data Attributes**: `id: "<Article ID>"`, `link: "/<Article ID>"` for Capacitor client deep-linking.
 - **Android Configuration**: Channel ID `dispatches`, high notification priority, default alert sound.
 - **APNS (iOS) Configuration**: Sound enabled, high-priority background delivery payload.

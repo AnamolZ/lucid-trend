@@ -54,7 +54,7 @@ def clean_markdown_for_speech(title: str, markdown_content: str) -> str:
     # Cap narrative length if exceptionally verbose (keeps audio crisp and under 10 minutes)
     words = full_narrative.split()
     if len(words) > 1600:
-        full_narrative = " ".join(words[:1600]) + " ... Full dispatch text continues on NewsPluk."
+        full_narrative = " ".join(words[:1600]) + " ... Full dispatch text continues on News Macro."
 
     return full_narrative
 

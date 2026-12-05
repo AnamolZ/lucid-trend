@@ -125,7 +125,7 @@ class EmailTestRequest(BaseModel):
 
 class PushTestRequest(BaseModel):
     """Payload for mobile push test broadcasts."""
-    title: Optional[str] = Field(default="NewsPluk | Push Notification Test", description="Notification title")
+    title: Optional[str] = Field(default="News Macro | Push Notification Test", description="Notification title")
     body: Optional[str] = Field(default="Firebase background push delivered successfully!", description="Notification body")
     post_id: Optional[str] = Field(default="test-push", description="Post ID for deep-linking")
     topic: Optional[str] = Field(default="all_news", description="Firebase topic")

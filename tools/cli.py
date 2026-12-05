@@ -28,12 +28,12 @@ def resolve_api_key(passed_key: str = None) -> str:
 
     try:
         import getpass
-        entered = getpass.getpass("🔑 Enter Server API Key: ").strip()
+        entered = getpass.getpass("ðŸ”‘ Enter Server API Key: ").strip()
     except (EOFError, KeyboardInterrupt):
         print("\n[ABORTED] Authentication cancelled.")
         sys.exit(1)
     except Exception:
-        entered = input("🔑 Enter Server API Key: ").strip()
+        entered = input("ðŸ”‘ Enter Server API Key: ").strip()
 
     if not entered:
         print("\n[AUTHENTICATION ERROR] API key cannot be empty.\n")
@@ -261,7 +261,7 @@ def handle_push_test(server_url: str, api_key: str, args):
     check_server_connection(server_url, api_key)
     endpoint = f"{server_url.rstrip('/')}/api/v1/push/test"
     payload = {
-        "title": getattr(args, "title", None) or "NewsPluk | Push Notification Test",
+        "title": getattr(args, "title", None) or "News Macro | Push Notification Test",
         "body": getattr(args, "body", None) or "Firebase background push delivered successfully!",
         "post_id": getattr(args, "post_id", None) or "test-push",
         "topic": getattr(args, "topic", None) or "all_news"
@@ -288,7 +288,7 @@ def handle_rotate_key(server_url: str, args):
         if sys.stdin.isatty():
             try:
                 import getpass
-                master_pwd = getpass.getpass("🔑 Enter Master Password: ").strip()
+                master_pwd = getpass.getpass("ðŸ”‘ Enter Master Password: ").strip()
             except (EOFError, KeyboardInterrupt):
                 print("\n[ABORTED] Key rotation cancelled.")
                 sys.exit(1)

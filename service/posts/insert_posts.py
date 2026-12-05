@@ -71,23 +71,23 @@ TOPIC_FALLBACK_POOLS = {
 AUTHORS_BY_CATEGORY = {
     "AI & ML": {
         "name": "Nexus",
-        "role": "NewsPluk AI & Machine Intelligence Editor",
-        "avatar": "https://newspluk.com/avatar-nexus.webp",
+        "role": "News Macro AI & Machine Intelligence Editor",
+        "avatar": "https://newsmacro.com/avatar-nexus.webp",
     },
     "Advancement": {
         "name": "Aether",
-        "role": "NewsPluk AI Advancement & Technology Editor",
-        "avatar": "https://newspluk.com/avatar-aether.webp",
+        "role": "News Macro AI Advancement & Technology Editor",
+        "avatar": "https://newsmacro.com/avatar-aether.webp",
     },
     "Geopolitics & Defense": {
         "name": "Echo",
-        "role": "NewsPluk AI Geopolitics & Defense Editor",
-        "avatar": "https://newspluk.com/avatar-echo.webp",
+        "role": "News Macro AI Geopolitics & Defense Editor",
+        "avatar": "https://newsmacro.com/avatar-echo.webp",
     },
     "Finance & Markets": {
         "name": "Lucid",
-        "role": "NewsPluk AI Finance & Markets Editor",
-        "avatar": "https://newspluk.com/avatar-lucid.webp",
+        "role": "News Macro AI Finance & Markets Editor",
+        "avatar": "https://newsmacro.com/avatar-lucid.webp",
     },
 }
 AUTHORS = list(AUTHORS_BY_CATEGORY.values())
@@ -132,7 +132,7 @@ def get_topic_fallback_image(title: str = "", description: str = "", category: l
         pool = TOPIC_FALLBACK_POOLS["general"]
 
     # Use hash of post_id / title so every unique post deterministically gets its own distinct photo
-    key = post_id or title or "newspluk-default"
+    key = post_id or title or "newsmacro-default"
     idx = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16) % len(pool)
     return pool[idx]
 
@@ -223,7 +223,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
             "thumbnail": item.get("thumbnail") or fallback_img,
             "audio_url": item.get("audio_url") or (f"/audio/{post_id}.m4a" if post_id else ""),
             "author": assigned_author,
-            "source": item.get("source") or "NewsPluk Editorial",
+            "source": item.get("source") or "News Macro Editorial",
             "published_at": item.get("published_at") or item.get("date") or now_iso,
         }
         prepared_documents.append(doc)

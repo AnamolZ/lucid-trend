@@ -18,23 +18,23 @@ def calculate_reading_time(content: str) -> str:
 AUTHORS_BY_CATEGORY = {
     "AI & ML": {
         "name": "Nexus",
-        "role": "NewsPluk AI & Machine Intelligence Editor",
-        "avatar": "https://newspluk.com/avatar-nexus.webp"
+        "role": "News Macro AI & Machine Intelligence Editor",
+        "avatar": "https://newsmacro.com/avatar-nexus.webp"
     },
     "Advancement": {
         "name": "Aether",
-        "role": "NewsPluk AI Advancement & Technology Editor",
-        "avatar": "https://newspluk.com/avatar-aether.webp"
+        "role": "News Macro AI Advancement & Technology Editor",
+        "avatar": "https://newsmacro.com/avatar-aether.webp"
     },
     "Geopolitics & Defense": {
         "name": "Echo",
-        "role": "NewsPluk AI Geopolitics & Defense Editor",
-        "avatar": "https://newspluk.com/avatar-echo.webp"
+        "role": "News Macro AI Geopolitics & Defense Editor",
+        "avatar": "https://newsmacro.com/avatar-echo.webp"
     },
     "Finance & Markets": {
         "name": "Lucid",
-        "role": "NewsPluk AI Finance & Markets Editor",
-        "avatar": "https://newspluk.com/avatar-lucid.webp"
+        "role": "News Macro AI Finance & Markets Editor",
+        "avatar": "https://newsmacro.com/avatar-lucid.webp"
     }
 }
 DEFAULT_AUTHOR = AUTHORS_BY_CATEGORY["Finance & Markets"]
@@ -212,7 +212,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
         category = TursoDBService.normalize_breaking_news_categories(item.get("category", ["General"]), is_breaking=is_breaking)
         raw_author = item.get("author")
         cat_author = get_author_for_category(category)
-        if isinstance(raw_author, dict) and raw_author.get("name") and raw_author.get("name") not in ["NewsPluk Editorial", "Bina Pokhrel", "Anamol Dhakal"]:
+        if isinstance(raw_author, dict) and raw_author.get("name") and raw_author.get("name") not in ["News Macro Editorial", "Bina Pokhrel", "Anamol Dhakal"]:
             author = dict(raw_author)
             auth_name = author.get("name", "")
             if auth_name in ["Lucid", "Aether", "Echo", "Nexus"]:
@@ -262,7 +262,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             "audioUrl": audio_url,
             "category": category,
             "author": author,
-            "source": item.get("source", "NewsPluk Editorial"),
+            "source": item.get("source", "News Macro Editorial"),
             "readingTime": read_time,
             "published_at": item.get("published_at", ""),
             "created_at": item.get("created_at", ""),
@@ -281,7 +281,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             "audioUrl": audio_url,
             "category": category,
             "author": author,
-            "source": item.get("source", "NewsPluk Editorial"),
+            "source": item.get("source", "News Macro Editorial"),
             "readingTime": read_time,
             "published_at": item.get("published_at", ""),
         }

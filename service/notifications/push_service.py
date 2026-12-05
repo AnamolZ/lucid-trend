@@ -72,10 +72,10 @@ def init_firebase() -> bool:
 
         candidates.extend([
             os.path.join(base_dir, "firebase-service-account.json"),
-            os.path.join(base_dir, "newspluk-firebase-adminsdk-fbsvc-297b860de4.json"),
+            os.path.join(base_dir, "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
             os.path.join(os.getcwd(), "firebase-service-account.json"),
-            os.path.join(base_dir, "..", "news-pluk", "api", "newspluk-firebase-adminsdk-fbsvc-297b860de4.json"),
-            os.path.join(base_dir, "..", "news-pluk", "newspluk-firebase-adminsdk-fbsvc-297b860de4.json"),
+            os.path.join(base_dir, "..", "news-pluk", "api", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
+            os.path.join(base_dir, "..", "news-pluk", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
         ])
 
         key_path = next((p for p in candidates if os.path.exists(p)), None)
@@ -95,9 +95,9 @@ def init_firebase() -> bool:
 
 
 def _send_push_via_api_webhook(title: str, post_id: str = None, extra_data: dict = None) -> bool:
-    """Fallback dispatcher: Invokes the NewsPluk Edge /api/notify serverless endpoint."""
-    api_url = (os.getenv("NOTIFY_API_URL") or "").strip() or "https://newspluk.com/api/notify"
-    api_key = (os.getenv("NOTIFY_API_KEY") or "").strip() or "newspluk_notify_secret_2026"
+    """Fallback dispatcher: Invokes the News Macro Edge /api/notify serverless endpoint."""
+    api_url = (os.getenv("NOTIFY_API_URL") or "").strip() or "https://newsmacro.com/api/notify"
+    api_key = (os.getenv("NOTIFY_API_KEY") or "").strip() or "newsmacro_notify_secret_2026"
 
     payload = {
         "id": str(post_id or ""),
@@ -116,7 +116,7 @@ def _send_push_via_api_webhook(title: str, post_id: str = None, extra_data: dict
             headers={
                 "Content-Type": "application/json",
                 "x-api-key": api_key,
-                "User-Agent": "NewsPluk-Backend-Dispatcher/1.0"
+                "User-Agent": "News Macro-Backend-Dispatcher/1.0"
             },
             method="POST"
         )
@@ -166,11 +166,11 @@ def send_push_notification(title: str, body: str = "", post_id: str = None, topi
 
             # Fixed single collapse_key and tag ensures Android/FCM continuously updates
             # the single existing notification in place, preventing multiple notification spam.
-            single_notification_tag = "newspluk_live_dispatch"
+            single_notification_tag = "newsmacro_live_dispatch"
             message = messaging.Message(
                 topic=target_topic,
                 notification=messaging.Notification(
-                    title="NewsPluk | New Dispatch Published",
+                    title="News Macro | New Dispatch Published",
                     body=(title or body or "New technical dispatch published.")[:120]
                 ),
                 data=fcm_data,
@@ -226,21 +226,21 @@ def send_article_push(article: dict) -> bool:
     # Always resolve to the ultra-compact CDN image URL (/images/<post_id>.jpg).
     raw_img = article.get("image") or article.get("thumbnail") or ""
     if raw_img and (str(raw_img).startswith("data:") or len(str(raw_img)) > 200):
-        img = f"https://newspluk.com/images/{post_id}.jpg" if post_id else ""
+        img = f"https://newsmacro.com/images/{post_id}.jpg" if post_id else ""
     elif raw_img and str(raw_img).startswith("/"):
-        img = f"https://newspluk.com{raw_img}"
+        img = f"https://newsmacro.com{raw_img}"
     elif raw_img and str(raw_img).startswith("http"):
         img = str(raw_img)[:200]
     else:
-        img = f"https://newspluk.com/images/{post_id}.jpg" if post_id else ""
+        img = f"https://newsmacro.com/images/{post_id}.jpg" if post_id else ""
 
     raw_author = article.get("author")
     if isinstance(raw_author, dict):
         author_name = str(raw_author.get("name", "Lucid"))[:50]
-        author_role = str(raw_author.get("role", "NewsPluk AI Editor & Chief Intelligence Officer"))[:60]
+        author_role = str(raw_author.get("role", "News Macro AI Editor & Chief Intelligence Officer"))[:60]
     else:
         author_name = str(raw_author or "Lucid")[:50]
-        author_role = "NewsPluk AI Editor & Chief Intelligence Officer"
+        author_role = "News Macro AI Editor & Chief Intelligence Officer"
 
     read_time = str(article.get("readingTime") or article.get("reading_time") or article.get("readTime") or "3 min")[:15]
     pub_date = str(article.get("published_at") or article.get("date") or article.get("created_at") or "")[:35]

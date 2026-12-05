@@ -1,4 +1,4 @@
-name: Autonomous NewsPluk Publishing Engine
+name: Autonomous News Macro Publishing Engine
 
 on:
   schedule:
@@ -27,7 +27,7 @@ on:
 
 concurrency:
   # Shared production queue: scheduled news takes precedence and finishes first
-  group: newspluk-production-publishing-pipeline
+  group: newsmacro-production-publishing-pipeline
   cancel-in-progress: false
 
 jobs:
@@ -231,7 +231,7 @@ jobs:
               latest = dict(posts[0])
               img = (latest.get('image_url') or '').strip()
               if not img.startswith(('http://', 'https://')) and latest.get('id'):
-                  latest['image_url'] = f'https://newspluk.com/images/{latest[\"id\"]}.jpg'
+                  latest['image_url'] = f'https://newsmacro.com/images/{latest[\"id\"]}.jpg'
               count = publish_articles_to_instagram([latest])
               print(f'[InstagramPublish] Published {count} post(s) to Instagram.')
           "

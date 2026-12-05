@@ -8,8 +8,8 @@ from email.mime.multipart import MIMEMultipart
 def send_noreply_email(to_email: str, subject: str, body_html: str, smtp_server: str, smtp_user: str, smtp_password: str) -> bool:
     """Dispatches a single MIME multipart HTML email using TLS over SMTP port 587."""
     smtp_port = 587
-    sender_email = "no-reply@newspluk.com"
-    sender_name = "NewsPluk Team"
+    sender_email = "no-reply@newsmacro.com"
+    sender_name = "News Macro Team"
 
     msg = MIMEMultipart()
     msg['From'] = f"{sender_name} <{sender_email}>"
@@ -43,7 +43,7 @@ def send_bulk_emails(email_entries_or_addresses: list, subject_or_server=None, b
         user = smtp_user or body_or_user or os.getenv("SMTP_USER")
         password = smtp_password or os.getenv("SMTP_PASSWORD")
     else:
-        subject = subject_or_server or "NewsPluk Technical Dispatch"
+        subject = subject_or_server or "News Macro Technical Dispatch"
         html = body_or_user or ""
         entries = [(addr, subject, html) for addr in email_entries_or_addresses]
         server_host = smtp_server or os.getenv("SMTP_SERVER")
@@ -55,8 +55,8 @@ def send_bulk_emails(email_entries_or_addresses: list, subject_or_server=None, b
         return 0
 
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    sender_email = "no-reply@newspluk.com"
-    sender_name = "NewsPluk Team"
+    sender_email = "no-reply@newsmacro.com"
+    sender_name = "News Macro Team"
     sent_count = 0
 
     try:

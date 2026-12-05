@@ -66,7 +66,7 @@ def _format_article_html(item: dict, is_last: bool = False) -> str:
     description = item.get("description", "").strip()
     content = item.get("content", "")
     post_id = item.get("id") or item.get("slug") or ""
-    link = f"https://newspluk.com/#article-{post_id}" if post_id else "https://newspluk.com"
+    link = f"https://newsmacro.com/#article-{post_id}" if post_id else "https://newsmacro.com"
 
     # Extract dynamic takeaway if available from article content
     takeaway = _extract_closing_takeaway(content, description)
@@ -106,13 +106,13 @@ def _format_article_html(item: dict, is_last: bool = False) -> str:
 
 
 def notify_subscriber_template(header_or_articles, news_content: str = "", user_email: str = "", summary_content: str = "") -> str:
-    """Renders the exact clean Google/NewsPluk Executive Daily Briefing email."""
+    """Renders the exact clean Google/News Macro Executive Daily Briefing email."""
     current_date = datetime.now().strftime("%A, %B %d, %Y").upper()
     current_year = datetime.now().year
 
     if isinstance(header_or_articles, list):
         articles = header_or_articles
-        header = f"Your Daily Brief - NewsPluk: {articles[0].get('title', 'Daily Briefing')[:50]}" if articles else "Your Daily Brief - NewsPluk"
+        header = f"Your Daily Brief - News Macro: {articles[0].get('title', 'Daily Briefing')[:50]}" if articles else "Your Daily Brief - News Macro"
 
         # Generate Executive Summary bullets
         bullets = [_format_summary_bullet(art) for art in articles]
@@ -226,7 +226,7 @@ def notify_subscriber_template(header_or_articles, news_content: str = "", user_
                         <tr>
                             <td style="padding-top: 10px;">
                                 <h1 style="margin: 0; font-size: 24px; font-weight: 600; color: #202124; letter-spacing: -0.5px; line-height: 1.25;">
-                                    Your Daily Brief - NewsPluk
+                                    Your Daily Brief - News Macro
                                 </h1>
                                 <p style="margin: 6px 0 0 0; font-size: 13.5px; color: #5f6368; line-height: 1.5; font-weight: 400;">
                                     The day's essential developments, curated and distilled for quick reading.
@@ -255,7 +255,7 @@ def notify_subscriber_template(header_or_articles, news_content: str = "", user_
                             <td align="center"
                                 style="font-size: 12px; color: #5f6368; line-height: 1.7; text-align: center;">
                                 You are receiving this briefing as a verified subscriber.<br>
-                                Contact Support: <a href="mailto:contact@newspluk.com" style="color: #1a73e8; text-decoration: none; font-weight: 500;">contact@newspluk.com</a>
+                                Contact Support: <a href="mailto:contact@newsmacro.com" style="color: #1a73e8; text-decoration: none; font-weight: 500;">contact@newsmacro.com</a>
                             </td>
                         </tr>
                         <tr>

@@ -27,23 +27,23 @@ APPROVED_CATEGORIES = [
 AUTHORS_BY_CATEGORY = {
     "AI & ML": {
         "name": "Nexus",
-        "role": "NewsPluk AI & Machine Intelligence Editor",
-        "avatar": "https://newspluk.com/avatar-nexus.webp",
+        "role": "News Macro AI & Machine Intelligence Editor",
+        "avatar": "https://newsmacro.com/avatar-nexus.webp",
     },
     "Advancement": {
         "name": "Aether",
-        "role": "NewsPluk AI Advancement & Technology Editor",
-        "avatar": "https://newspluk.com/avatar-aether.webp",
+        "role": "News Macro AI Advancement & Technology Editor",
+        "avatar": "https://newsmacro.com/avatar-aether.webp",
     },
     "Geopolitics & Defense": {
         "name": "Echo",
-        "role": "NewsPluk AI Geopolitics & Defense Editor",
-        "avatar": "https://newspluk.com/avatar-echo.webp",
+        "role": "News Macro AI Geopolitics & Defense Editor",
+        "avatar": "https://newsmacro.com/avatar-echo.webp",
     },
     "Finance & Markets": {
         "name": "Lucid",
-        "role": "NewsPluk AI Finance & Markets Editor",
-        "avatar": "https://newspluk.com/avatar-lucid.webp",
+        "role": "News Macro AI Finance & Markets Editor",
+        "avatar": "https://newsmacro.com/avatar-lucid.webp",
     },
 }
 AUTHORS = list(AUTHORS_BY_CATEGORY.values())
@@ -79,7 +79,7 @@ def extract_concise_description(summary: str, max_sentence_len: int = 125) -> st
 
     clean_sentences = []
     for s in raw_sentences:
-        s = re.sub(r"^[•\s\-\*]+", "", s).strip()
+        s = re.sub(r"^[â€¢\s\-\*]+", "", s).strip()
         if len(s) > max_sentence_len:
             clause_match = re.search(r"^(.*?)(?:,\s*(?:while|as|amid|with|led by|including)\b)", s, re.IGNORECASE)
             if clause_match and len(clause_match.group(1)) >= 35:
@@ -129,8 +129,8 @@ def expand_story_in_depth(headline: str, key_points: List[str], summary: str = "
     in Bloomberg / Financial Times / Stratechery monograph style.
     Guarantees deep journalism with 3 substantive paragraphs (~400-500 words per story section).
     """
-    raw_body = " ".join([p.lstrip("• ").strip() for p in key_points if p.strip()])
-    prompt = f"""You are a senior executive correspondent and market strategist for NewsPluk, writing in the style of Bloomberg Markets, The Financial Times, and Stratechery.
+    raw_body = " ".join([p.lstrip("â€¢ ").strip() for p in key_points if p.strip()])
+    prompt = f"""You are a senior executive correspondent and market strategist for News Macro, writing in the style of Bloomberg Markets, The Financial Times, and Stratechery.
 
 Article Headline: {headline}
 Context/Key Facts: {raw_body}
@@ -144,7 +144,7 @@ Structure your narrative into exactly 3 robust paragraphs:
 
 Rules:
 - Minimum length: 350 to 500 words of substantive analytical prose.
-- Zero conversational filler, zero bullet points, zero generic clichés, and zero emojis.
+- Zero conversational filler, zero bullet points, zero generic clichÃ©s, and zero emojis.
 - Deliver strictly the 3 detailed paragraphs separated by blank lines without any headline or greeting.
 """
 

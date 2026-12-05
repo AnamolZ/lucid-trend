@@ -57,7 +57,7 @@ def search_wikimedia_image(query: str, filename_prefix: str = "lead_thumbnail") 
         f"&gsrsearch={urllib.parse.quote(search_term)}&gsrnamespace=6&gsrlimit=3"
         f"&prop=imageinfo&iiprop=url|size|mime&format=json"
     )
-    headers = {"User-Agent": "LucidTrendNews/1.0 (https://newspluk.com; editorial@newspluk.com)"}
+    headers = {"User-Agent": "LucidTrendNews/1.0 (https://newsmacro.com; editorial@newsmacro.com)"}
 
     try:
         req = urllib.request.Request(url, headers=headers)

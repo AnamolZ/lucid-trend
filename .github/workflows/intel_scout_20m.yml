@@ -15,7 +15,7 @@ on:
 
 concurrency:
   # Shared production queue: if both workflows trigger at same time, this waits cleanly
-  group: newspluk-production-publishing-pipeline
+  group: newsmacro-production-publishing-pipeline
   cancel-in-progress: false
 
 jobs:
