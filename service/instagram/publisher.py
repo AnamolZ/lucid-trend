@@ -117,9 +117,32 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             logging.warning("[InstagramPublish] Skipping article without public image_url: %s", article.get("title"))
             continue
 
+        if image_url.lower().endswith(".svg"):
+            logging.warning("[InstagramPublish] Skipping unsupported SVG image_url: %s", image_url)
+            continue
+
+        try:
+            head_resp = requests.head(image_url, timeout=10, allow_redirects=True)
+            content_type = (head_resp.headers.get("Content-Type") or "").lower()
+            if head_resp.status_code >= 400 or not content_type.startswith("image/") or "svg" in content_type:
+                logging.warning(
+                    "[InstagramPublish] Skipping invalid image_url (%s, status=%s, content_type=%s): %s",
+                    image_url,
+                    head_resp.status_code,
+                    content_type,
+                    article.get("title"),
+                )
+                continue
+        except Exception as head_err:
+            logging.warning("[InstagramPublish] Could not verify image_url (%s): %s", image_url, head_err)
+            continue
+
         caption = _generate_caption(article)
-        ig_media_id = _publish_single_post(ig_user_id, access_token, image_url, caption)
-        logging.info("[InstagramPublish] Published to Instagram (media_id=%s): %s", ig_media_id, article.get("title"))
-        published_count += 1
+        try:
+            ig_media_id = _publish_single_post(ig_user_id, access_token, image_url, caption)
+            logging.info("[InstagramPublish] Published to Instagram (media_id=%s): %s", ig_media_id, article.get("title"))
+            published_count += 1
+        except Exception as pub_err:
+            logging.error("[InstagramPublish] Failed to publish '%s' (%s): %s", article.get("title"), image_url, pub_err)
 
     return published_count
