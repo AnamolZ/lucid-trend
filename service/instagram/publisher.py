@@ -110,6 +110,12 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
         logging.info("[InstagramPublish] Skipped: IG_USER_ID or PAGE_ACCESS_TOKEN not configured.")
         return 0
 
+    if not articles:
+        return 0
+
+    logging.info("[InstagramPublish] Waiting 5 minutes for Vercel deployment to serve new images...")
+    time.sleep(300)
+
     published_count = 0
     for article in articles:
         image_url = (article.get("image_url") or "").strip()
