@@ -28,8 +28,28 @@ def _generate_caption(article: Dict[str, Any]) -> str:
     category = str(raw_cat).strip() or "News"
 
     fallback = f"{title}\n\n{summary[:300]}\n\n#{category.replace(' ', '')} #News #Trending #Update"
-    api_key = os.getenv("GOOGLE_API_KEY") or get_active_key()
-    if not api_key:
+
+    raw_pool = ",".join(
+        filter(
+            None,
+            [
+                os.getenv("GOOGLE_API_KEYS", ""),
+                os.getenv("GEMINI_API_KEY_POOL", ""),
+                os.getenv("GOOGLE_API_KEY", ""),
+                os.getenv("GEMINI_API_KEY", ""),
+            ],
+        )
+    )
+    keys = []
+    for k in raw_pool.split(","):
+        k = k.strip()
+        if k and k not in keys:
+            keys.append(k)
+    if not keys:
+        active = get_active_key()
+        if active:
+            keys.append(active)
+    if not keys:
         return fallback[:2200]
 
     prompt = (
@@ -40,18 +60,21 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         f"Summary: {summary[:400]}"
     )
 
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=get_active_model() or "gemini-2.5-flash",
-            contents=prompt,
-            config={"max_output_tokens": 220, "temperature": 0.7},
-        )
-        text = (response.text or "").strip()
-        return text[:2200] if text else fallback[:2200]
-    except Exception as exc:
-        logging.warning("[InstagramPublish] Gemini caption fallback used: %s", exc)
-        return fallback[:2200]
+    for idx, api_key in enumerate(keys, start=1):
+        try:
+            client = genai.Client(api_key=api_key)
+            response = client.models.generate_content(
+                model=get_active_model() or "gemini-2.5-flash",
+                contents=prompt,
+                config={"max_output_tokens": 220, "temperature": 0.7},
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text[:2200]
+        except Exception as exc:
+            logging.warning("[InstagramPublish] Gemini key %d/%d failed: %s", idx, len(keys), exc)
+
+    return fallback[:2200]
 
 
 def _publish_single_post(
