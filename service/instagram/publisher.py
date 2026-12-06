@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 from google import genai
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from config.model_pool import get_active_key, get_active_model
 
@@ -41,8 +41,8 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def create_ig_card(src_path: str, dst_path: str, title: str, summary: str) -> str:
-    """Render a 1080x1350 branded Instagram news-card image with gradient, badge, headline, and 1-line subtitle."""
+def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_path: Optional[str] = None) -> str:
+    """Render a 1080x1350 branded Instagram news-card image with gradient, logo, headline, and 1-line subtitle."""
     W, H = 1080, 1350
     im = Image.open(src_path).convert("RGB")
     sw, sh = im.size
@@ -55,7 +55,8 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str) -> st
         nh = int(sw / target_ratio)
         top = (sh - nh) // 2
         im = im.crop((0, top, sw, top + nh))
-    im = im.resize((W, H), Image.Resampling.LANCZOS).convert("RGBA")
+    im = im.resize((W, H), Image.Resampling.LANCZOS)
+    im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=2)).convert("RGBA")
 
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
@@ -65,16 +66,37 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str) -> st
         alpha = int(245 * (t ** 1.35))
         gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
     im = Image.alpha_composite(im, grad)
+
+    if not logo_path:
+        for candidate in ("../news-pluk/public/newsmacro-logo.png", "../news-macro/public/newsmacro-logo.png"):
+            if os.path.exists(candidate):
+                logo_path = candidate
+                break
+
     draw = ImageDraw.Draw(im)
+    if logo_path and os.path.exists(logo_path):
+        logo = Image.open(logo_path).convert("RGBA")
+        logo.thumbnail((96, 96), Image.Resampling.LANCZOS)
+        lw, lh = logo.size
+        lx, ly = W - lw - 40, 40
+        shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        shadow_alpha = logo.getchannel("A").point(lambda a: int(a * 0.65))
+        shadow_img = Image.new("RGBA", (lw, lh), (0, 0, 0, 255))
+        shadow_img.putalpha(shadow_alpha)
+        shadow_layer.paste(shadow_img, (lx + 2, ly + 4))
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(8))
+        im = Image.alpha_composite(im, shadow_layer)
+        im.paste(logo, (lx, ly), logo)
+        draw = ImageDraw.Draw(im)
+    else:
+        font_badge = _load_font(26, bold=True)
+        badge_text = "NEWS MACRO"
+        bw = draw.textlength(badge_text, font=font_badge) + 36
+        draw.rounded_rectangle([W - bw - 40, 40, W - 40, 92], radius=8, fill=(14, 165, 233, 235))
+        draw.text((W - bw - 22, 52), badge_text, font=font_badge, fill=(255, 255, 255, 255))
 
     font_bold = _load_font(64, bold=True)
     font_sub = _load_font(34, bold=False)
-    font_badge = _load_font(26, bold=True)
-
-    badge_text = "NEWS MACRO"
-    bw = draw.textlength(badge_text, font=font_badge) + 36
-    draw.rounded_rectangle([W - bw - 40, 40, W - 40, 92], radius=8, fill=(14, 165, 233, 235))
-    draw.text((W - bw - 22, 52), badge_text, font=font_badge, fill=(255, 255, 255, 255))
 
     h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
     s_lines = textwrap.wrap((summary or "").strip(), width=46)[:2]
@@ -89,7 +111,7 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str) -> st
         draw.text((60, y), line, font=font_sub, fill=(203, 213, 225, 255))
         y += 44
 
-    im.convert("RGB").save(dst_path, quality=95)
+    im.convert("RGB").save(dst_path, quality=98, subsampling=0)
     return dst_path
 
 
