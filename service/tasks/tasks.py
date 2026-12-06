@@ -50,8 +50,11 @@ def generate_and_update_image_task(self, post_id: str, image_prompt: str = None,
     attempt_num = self.request.retries + 1
     logging.info(f"[ImageWorker] Initiated FLUX task for post '{post_id}' (attempt {attempt_num}/4)...")
 
+    no_text_suffix = " Clean photorealistic scene with NO text, NO words, NO letters, NO numbers, NO logos, NO watermarks, and NO brand names on screens or signs."
+    clean_prompt = f"{image_prompt.strip()} {no_text_suffix}".strip() if image_prompt else None
+
     image_url = huggingface_image(
-        prompt=image_prompt,
+        prompt=clean_prompt,
         title=title,
         description=description,
         category=category,
