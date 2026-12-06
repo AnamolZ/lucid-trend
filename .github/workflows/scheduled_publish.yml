@@ -163,11 +163,13 @@ jobs:
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_API_KEYS: ${{ secrets.GOOGLE_API_KEYS }}
         run: |
           uv run python -c "from service.export.static_baker import bake_static_payloads; res = bake_static_payloads(limit=750, feed_limit=56); print('Baked payloads:', res)"
           uv run python -c "
           import json, os
-          from service.instagram.publisher import create_ig_card
+          from service.instagram.publisher import create_ig_card, _generate_caption
           with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
               posts = json.load(f).get('posts', [])
           if posts:
@@ -176,7 +178,11 @@ jobs:
               src = f'../news-pluk/public/images/{pid}.jpg'
               dst = f'../news-pluk/public/images/{pid}-ig.jpg'
               if pid and os.path.exists(src):
-                  create_ig_card(src, dst, p.get('title', ''), p.get('summary') or p.get('excerpt') or '')
+                  caption = _generate_caption(p)
+                  with open('/tmp/ig_caption.txt', 'w', encoding='utf-8') as cf:
+                      cf.write(caption)
+                  first_line = next((l.strip() for l in caption.splitlines() if l.strip()), '')
+                  create_ig_card(src, dst, p.get('title', ''), first_line or p.get('summary') or '')
                   print('Created IG card:', dst)
           "
 
@@ -243,6 +249,9 @@ jobs:
               posts = json.load(f).get('posts', [])
           if posts:
               latest = dict(posts[0])
+              if os.path.exists('/tmp/ig_caption.txt'):
+                  with open('/tmp/ig_caption.txt', 'r', encoding='utf-8') as cf:
+                      latest['ig_caption'] = cf.read().strip()
               pid = latest.get('id')
               if pid and os.path.exists(f'../news-pluk/public/images/{pid}-ig.jpg'):
                   latest['image_url'] = f'https://www.newsmacro.com/images/{pid}-ig.jpg'

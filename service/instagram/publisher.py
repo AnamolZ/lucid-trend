@@ -267,7 +267,7 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             logging.warning("[InstagramPublish] Could not verify image_url (%s): %s", image_url, head_err)
             continue
 
-        caption = _generate_caption(article)
+        caption = (article.get("ig_caption") or "").strip() or _generate_caption(article)
         try:
             ig_media_id = _publish_single_post(ig_user_id, access_token, image_url, caption)
             logging.info("[InstagramPublish] Published to Instagram (media_id=%s): %s", ig_media_id, article.get("title"))
