@@ -98,10 +98,10 @@ def extract_concise_description(summary: str, max_sentence_len: int = 125) -> st
 def build_breaking_news_image_prompt(headline: str) -> str:
     """Build a professional, cinematic broadcast newsroom image prompt."""
     return (
-        f"A dramatic, wide-angle cinematic shot of a premier international financial news desk and broadcast floor. "
-        f"Wall-mounted monitors display abstract red and green candlestick charts and clean visual data graphs without any labels. "
-        f"Senior financial correspondents in tailored business attire analyze data under cool professional broadcast studio lighting. "
-        f"Subject: {headline}. Photorealistic 16:9 composition, authentic newsroom realism, shallow depth of field. "
+        f"A bright, candid 35mm DSLR photojournalism shot of a modern financial newsroom and trading floor in natural daylight. "
+        f"Wall-mounted monitors display clean red and green candlestick charts and visual data graphs without any labels. "
+        f"Financial correspondents in tailored business attire review data in a well-lit, airy office with natural skin tones. "
+        f"Subject: {headline}. Authentic editorial photography, natural lighting, sharp focus, shallow depth of field. "
         f"Strictly NO text, NO words, NO letters, NO numbers, NO brand logos, and NO watermarks anywhere in the scene or on any screens."
     )
 

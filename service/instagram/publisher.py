@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 from google import genai
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from config.model_pool import get_active_key, get_active_model
 
@@ -56,14 +56,15 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
         top = (sh - nh) // 2
         im = im.crop((0, top, sw, top + nh))
     im = im.resize((W, H), Image.Resampling.LANCZOS)
+    im = ImageEnhance.Brightness(im).enhance(1.08)
     im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=2)).convert("RGBA")
 
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
-    start_y = int(H * 0.45)
+    start_y = int(H * 0.58)
     for y in range(start_y, H):
         t = (y - start_y) / (H - start_y)
-        alpha = int(245 * (t ** 1.35))
+        alpha = int(215 * (t ** 1.45))
         gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
     im = Image.alpha_composite(im, grad)
 
@@ -90,7 +91,12 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
     font_sub = _load_font(34, bold=False)
 
     h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
-    s_lines = textwrap.wrap((summary or "").strip(), width=46)[:2]
+    clean_sub = (summary or "").strip()
+    if "." in clean_sub:
+        first_sentence = clean_sub.split(".", 1)[0].strip() + "."
+        if 20 <= len(first_sentence) <= 150:
+            clean_sub = first_sentence
+    s_lines = textwrap.wrap(clean_sub, width=46)[:4]
 
     y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
     draw.rectangle([60, y - 24, 160, y - 16], fill=(56, 189, 248, 255))
