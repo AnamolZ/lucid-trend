@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import textwrap
 import time
 from typing import Any, Dict, List, Optional
@@ -64,8 +65,9 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
 
     h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
     clean_sub = (summary or "").strip()
-    if "." in clean_sub:
-        clean_sub = clean_sub.split(".", 1)[0].strip() + "."
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", clean_sub, maxsplit=1)
+    if parts:
+        clean_sub = parts[0].strip()
     s_lines = textwrap.wrap(clean_sub, width=46)
     if len(s_lines) > 4:
         s_lines = s_lines[:4]
