@@ -53,20 +53,22 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         return fallback[:2200]
 
     prompt = (
-        "Write a concise, engaging Instagram caption (2-3 short sentences) for this news article, "
-        "followed by 5-8 relevant hashtags for reach. Plain text only, no markdown.\n\n"
+        "Write an engaging Instagram caption that summarizes the WHOLE context of this news article "
+        "in 5 to 6 concise lines, ending the final line with a thought-provoking question for readers. "
+        "Follow with a blank line and 8-12 popular, relevant hashtags that suit the passage. "
+        "Plain text only, no markdown.\n\n"
         f"Category: {category}\n"
         f"Title: {title}\n"
-        f"Summary: {summary[:400]}"
+        f"Summary: {summary[:800]}"
     )
 
     for idx, api_key in enumerate(keys, start=1):
         try:
             client = genai.Client(api_key=api_key)
             response = client.models.generate_content(
-                model=get_active_model() or "gemini-2.5-flash",
+                model=get_active_model() or "gemini-3.5-flash-lite",
                 contents=prompt,
-                config={"max_output_tokens": 220, "temperature": 0.7},
+                config={"max_output_tokens": 350, "temperature": 0.7},
             )
             text = (response.text or "").strip()
             if text:
