@@ -129,7 +129,8 @@ def _generate_caption(article: Dict[str, Any]) -> str:
 
     prompt = (
         "Write an engaging Instagram caption that summarizes the WHOLE context of this news article "
-        "in 5 to 6 concise lines, ending the final line with a thought-provoking question for readers. "
+        "in 5 to 6 concise lines, with a blank line between each line for clean readability, "
+        "ending the final line with a thought-provoking question for readers. "
         "Follow with a blank line and 8-12 popular, relevant hashtags that suit the passage. "
         "Plain text only, no markdown.\n\n"
         f"Category: {category}\n"

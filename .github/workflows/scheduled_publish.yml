@@ -165,6 +165,20 @@ jobs:
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: |
           uv run python -c "from service.export.static_baker import bake_static_payloads; res = bake_static_payloads(limit=750, feed_limit=56); print('Baked payloads:', res)"
+          uv run python -c "
+          import json, os
+          from service.instagram.publisher import create_ig_card
+          with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
+              posts = json.load(f).get('posts', [])
+          if posts:
+              p = posts[0]
+              pid = p.get('id')
+              src = f'../news-pluk/public/images/{pid}.jpg'
+              dst = f'../news-pluk/public/images/{pid}-ig.jpg'
+              if pid and os.path.exists(src):
+                  create_ig_card(src, dst, p.get('title', ''), p.get('summary') or p.get('excerpt') or '')
+                  print('Created IG card:', dst)
+          "
 
       - name: Deploy Flat CDN Assets to news-pluk
         if: steps.check_idempotency.outputs.skip != 'true'
@@ -222,16 +236,20 @@ jobs:
           GOOGLE_API_KEYS: ${{ secrets.GOOGLE_API_KEYS }}
         run: |
           uv run python -c "
-          import json
+          import json, os
           from service.instagram.publisher import publish_articles_to_instagram
 
           with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
               posts = json.load(f).get('posts', [])
           if posts:
               latest = dict(posts[0])
-              img = (latest.get('image_url') or '').strip()
-              if not img.startswith(('http://', 'https://')) and latest.get('id'):
-                  latest['image_url'] = f'https://newsmacro.com/images/{latest[\"id\"]}.jpg'
+              pid = latest.get('id')
+              if pid and os.path.exists(f'../news-pluk/public/images/{pid}-ig.jpg'):
+                  latest['image_url'] = f'https://www.newsmacro.com/images/{pid}-ig.jpg'
+              else:
+                  img = (latest.get('image_url') or '').strip()
+                  if not img.startswith(('http://', 'https://')) and pid:
+                      latest['image_url'] = f'https://www.newsmacro.com/images/{pid}.jpg'
               count = publish_articles_to_instagram([latest])
               print(f'[InstagramPublish] Published {count} post(s) to Instagram.')
           "
