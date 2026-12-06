@@ -59,12 +59,24 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
     im = ImageEnhance.Brightness(im).enhance(1.08)
     im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=2)).convert("RGBA")
 
+    font_bold = _load_font(64, bold=True)
+    font_sub = _load_font(34, bold=False)
+
+    h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
+    clean_sub = (summary or "").strip()
+    if "." in clean_sub:
+        first_sentence = clean_sub.split(".", 1)[0].strip() + "."
+        if 20 <= len(first_sentence) <= 150:
+            clean_sub = first_sentence
+    s_lines = textwrap.wrap(clean_sub, width=46)[:4]
+
+    text_top_y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
+    start_y = max(0, text_top_y - 180)
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
-    start_y = int(H * 0.58)
     for y in range(start_y, H):
         t = (y - start_y) / (H - start_y)
-        alpha = int(215 * (t ** 1.45))
+        alpha = int(242 * (t ** 1.15))
         gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
     im = Image.alpha_composite(im, grad)
 
@@ -87,18 +99,7 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
         draw.rounded_rectangle([W - bw - 40, 40, W - 40, 92], radius=8, fill=(14, 165, 233, 235))
         draw.text((W - bw - 22, 52), badge_text, font=font_badge, fill=(255, 255, 255, 255))
 
-    font_bold = _load_font(64, bold=True)
-    font_sub = _load_font(34, bold=False)
-
-    h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
-    clean_sub = (summary or "").strip()
-    if "." in clean_sub:
-        first_sentence = clean_sub.split(".", 1)[0].strip() + "."
-        if 20 <= len(first_sentence) <= 150:
-            clean_sub = first_sentence
-    s_lines = textwrap.wrap(clean_sub, width=46)[:4]
-
-    y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
+    y = text_top_y
     draw.rectangle([60, y - 24, 160, y - 16], fill=(56, 189, 248, 255))
     for line in h_lines:
         draw.text((60, y), line, font=font_bold, fill=(255, 255, 255, 255))
