@@ -99,9 +99,10 @@ def build_breaking_news_image_prompt(headline: str) -> str:
     """Build a professional, cinematic broadcast newsroom image prompt."""
     return (
         f"A dramatic, wide-angle cinematic shot of a premier international financial news desk and broadcast floor. "
-        f"Wall-mounted monitors display live stock ticker ribbons, red and green market depth charts, and breaking macroeconomic chyrons. "
-        f"Senior financial correspondents in tailored business attire analyze live data under cool professional broadcast studio lighting. "
-        f"Subject: {headline}. Photorealistic 16:9 composition, authentic Reuters newsroom realism, shallow depth of field."
+        f"Wall-mounted monitors display abstract red and green candlestick charts and clean visual data graphs without any labels. "
+        f"Senior financial correspondents in tailored business attire analyze data under cool professional broadcast studio lighting. "
+        f"Subject: {headline}. Photorealistic 16:9 composition, authentic newsroom realism, shallow depth of field. "
+        f"Strictly NO text, NO words, NO letters, NO numbers, NO brand logos, and NO watermarks anywhere in the scene or on any screens."
     )
 
 
