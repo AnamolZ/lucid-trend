@@ -65,10 +65,11 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
     h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
     clean_sub = (summary or "").strip()
     if "." in clean_sub:
-        first_sentence = clean_sub.split(".", 1)[0].strip() + "."
-        if 20 <= len(first_sentence) <= 150:
-            clean_sub = first_sentence
-    s_lines = textwrap.wrap(clean_sub, width=46)[:4]
+        clean_sub = clean_sub.split(".", 1)[0].strip() + "."
+    s_lines = textwrap.wrap(clean_sub, width=46)
+    if len(s_lines) > 4:
+        s_lines = s_lines[:4]
+        s_lines[-1] = s_lines[-1].rstrip(".,;:") + "..."
 
     text_top_y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
     start_y = max(0, text_top_y - 180)
