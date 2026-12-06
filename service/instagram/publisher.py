@@ -141,7 +141,7 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         try:
             client = genai.Client(api_key=api_key)
             response = client.models.generate_content(
-                model=get_active_model() or "gemini-3.5-flash-lite",
+                model="gemini-3.5-flash-lite",
                 contents=prompt,
                 config={"max_output_tokens": 350, "temperature": 0.7},
             )
