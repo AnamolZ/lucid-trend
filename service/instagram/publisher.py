@@ -78,16 +78,7 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
         logo = Image.open(logo_path).convert("RGBA")
         logo.thumbnail((96, 96), Image.Resampling.LANCZOS)
         lw, lh = logo.size
-        lx, ly = W - lw - 40, 40
-        shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        shadow_alpha = logo.getchannel("A").point(lambda a: int(a * 0.65))
-        shadow_img = Image.new("RGBA", (lw, lh), (0, 0, 0, 255))
-        shadow_img.putalpha(shadow_alpha)
-        shadow_layer.paste(shadow_img, (lx + 2, ly + 4))
-        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(8))
-        im = Image.alpha_composite(im, shadow_layer)
-        im.paste(logo, (lx, ly), logo)
-        draw = ImageDraw.Draw(im)
+        im.paste(logo, (W - lw - 40, 40), logo)
     else:
         font_badge = _load_font(26, bold=True)
         badge_text = "NEWS MACRO"
