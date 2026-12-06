@@ -83,24 +83,7 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
         gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
     im = Image.alpha_composite(im, grad)
 
-    if not logo_path:
-        for candidate in ("../news-pluk/public/newsmacro-logo.png", "../news-macro/public/newsmacro-logo.png"):
-            if os.path.exists(candidate):
-                logo_path = candidate
-                break
-
     draw = ImageDraw.Draw(im)
-    if logo_path and os.path.exists(logo_path):
-        logo = Image.open(logo_path).convert("RGBA")
-        logo.thumbnail((96, 96), Image.Resampling.LANCZOS)
-        lw, lh = logo.size
-        im.paste(logo, (W - lw - 40, 40), logo)
-    else:
-        font_badge = _load_font(26, bold=True)
-        badge_text = "NEWS MACRO"
-        bw = draw.textlength(badge_text, font=font_badge) + 36
-        draw.rounded_rectangle([W - bw - 40, 40, W - 40, 92], radius=8, fill=(14, 165, 233, 235))
-        draw.text((W - bw - 22, 52), badge_text, font=font_badge, fill=(255, 255, 255, 255))
 
     y = text_top_y
     draw.rectangle([60, y - 24, 160, y - 16], fill=(56, 189, 248, 255))
