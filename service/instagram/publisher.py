@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
+import textwrap
 import time
 from typing import Any, Dict, List, Optional
 
 import requests
 from google import genai
+from PIL import Image, ImageDraw, ImageFont
 
 from config.model_pool import get_active_key, get_active_model
 
@@ -16,6 +18,79 @@ GRAPH_API_BASE = "https://graph.facebook.com/v21.0"
 REQUEST_TIMEOUT_SECONDS = 30
 CONTAINER_POLL_SECONDS = 2
 CONTAINER_MAX_POLLS = 15
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
+    """Load a clean sans-serif font across Linux (GitHub Actions) and Windows."""
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+        ]
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def create_ig_card(src_path: str, dst_path: str, title: str, summary: str) -> str:
+    """Render a 1080x1350 branded Instagram news-card image with gradient, badge, headline, and 1-line subtitle."""
+    W, H = 1080, 1350
+    im = Image.open(src_path).convert("RGB")
+    sw, sh = im.size
+    target_ratio = W / H
+    if sw / sh > target_ratio:
+        nw = int(sh * target_ratio)
+        left = (sw - nw) // 2
+        im = im.crop((left, 0, left + nw, sh))
+    else:
+        nh = int(sw / target_ratio)
+        top = (sh - nh) // 2
+        im = im.crop((0, top, sw, top + nh))
+    im = im.resize((W, H), Image.Resampling.LANCZOS).convert("RGBA")
+
+    grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    start_y = int(H * 0.45)
+    for y in range(start_y, H):
+        t = (y - start_y) / (H - start_y)
+        alpha = int(245 * (t ** 1.35))
+        gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
+    im = Image.alpha_composite(im, grad)
+    draw = ImageDraw.Draw(im)
+
+    font_bold = _load_font(64, bold=True)
+    font_sub = _load_font(34, bold=False)
+    font_badge = _load_font(26, bold=True)
+
+    badge_text = "NEWS MACRO"
+    bw = draw.textlength(badge_text, font=font_badge) + 36
+    draw.rounded_rectangle([W - bw - 40, 40, W - 40, 92], radius=8, fill=(14, 165, 233, 235))
+    draw.text((W - bw - 22, 52), badge_text, font=font_badge, fill=(255, 255, 255, 255))
+
+    h_lines = textwrap.wrap((title or "").strip().upper(), width=22)[:3]
+    s_lines = textwrap.wrap((summary or "").strip(), width=46)[:2]
+
+    y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
+    draw.rectangle([60, y - 24, 160, y - 16], fill=(56, 189, 248, 255))
+    for line in h_lines:
+        draw.text((60, y), line, font=font_bold, fill=(255, 255, 255, 255))
+        y += 74
+    y += 14
+    for line in s_lines:
+        draw.text((60, y), line, font=font_sub, fill=(203, 213, 225, 255))
+        y += 44
+
+    im.convert("RGB").save(dst_path, quality=95)
+    return dst_path
 
 
 def _generate_caption(article: Dict[str, Any]) -> str:
