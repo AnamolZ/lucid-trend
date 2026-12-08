@@ -74,14 +74,19 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
         s_lines[-1] = s_lines[-1].rstrip(".,;:") + "..."
 
     text_top_y = H - 80 - len(s_lines) * 44 - len(h_lines) * 74 - 24
-    start_y = max(0, text_top_y - 180)
+    start_y = max(0, text_top_y - 220)
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
     for y in range(start_y, H):
         t = (y - start_y) / (H - start_y)
-        alpha = int(242 * (t ** 1.15))
+        alpha = int(245 * (t ** 0.75))
         gd.line([(0, y), (W, y)], fill=(8, 12, 20, alpha))
     im = Image.alpha_composite(im, grad)
+
+    box_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(box_layer)
+    bd.rounded_rectangle([36, text_top_y - 46, W - 36, H - 46], radius=20, fill=(8, 12, 20, 135))
+    im = Image.alpha_composite(im, box_layer)
 
     draw = ImageDraw.Draw(im)
 
