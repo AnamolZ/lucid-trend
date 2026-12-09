@@ -368,6 +368,16 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
     active_ids = {str(item.get("id")) for item in raw_posts if item.get("id")}
     pruned_count = prune_orphaned_assets(active_ids, target_dirs)
 
+    # 4. Enhance SEO metadata for the newly baked payloads
+    try:
+        from scripts.enhance_feed_seo import enhance_feed_file
+        for dest in target_dirs:
+            feed_path = os.path.join(dest, "feed.json")
+            if os.path.exists(feed_path):
+                enhance_feed_file(feed_path)
+    except Exception as seo_err:
+        logging.warning(f"[StaticBaker] SEO enhancement post-processing failed: {seo_err}")
+
     return {
         "total": len(raw_posts),
         "destinations": len(target_dirs),
