@@ -117,6 +117,34 @@ async def run_pipeline(target_category: str = None) -> bool:
             return False
         logging.info(f"[DataExtraction] Extracted {len(articles)} curated article(s) with zero token overhead.")
 
+        # Pre-Insert Semantic Deduplication: Check extracted articles against existing database posts
+        # This runs BEFORE any Turso insert to prevent duplicate writes and unnecessary static rebakes
+        turso_service = TursoDBService()
+        existing_posts = await safe_execute("FetchPosts", turso_service.fetch_all_posts)
+        if existing_posts:
+            duplicates = await safe_execute("DuplicateDetection", detect_duplicates, existing_posts)
+            if duplicates:
+                # Filter out articles that are semantic duplicates of existing posts
+                from service.data_cleaning.gemini import are_articles_semantic_duplicates
+                original_count = len(articles)
+                unique_articles = []
+                for article in articles:
+                    is_dup = False
+                    for exist in existing_posts:
+                        if article.get("id") == exist.get("id") or are_articles_semantic_duplicates(article, exist):
+                            logging.info(f"[PreInsertDedup] Skipping semantic duplicate of existing post '{exist.get('title')}': '{article.get('title')}'")
+                            is_dup = True
+                            break
+                    if not is_dup:
+                        unique_articles.append(article)
+
+                logging.info(f"[PreInsertDedup] Filtered {original_count - len(unique_articles)} duplicate article(s); {len(unique_articles)} unique article(s) proceed to insertion.")
+                articles = unique_articles
+
+        if not articles:
+            logging.info("[Pipeline] All extracted articles were semantic duplicates of existing dispatches. Skipping insertion.")
+            return False
+
         inserted_docs = await safe_execute("InsertPosts", insert_posts, articles)
         if not inserted_docs:
             logging.warning("[Pipeline] No articles inserted into database. Signalling retry.")
@@ -124,15 +152,16 @@ async def run_pipeline(target_category: str = None) -> bool:
 
         await safe_execute("NotifySubscribers", notify_subscribers, articles)
 
-        turso_service = TursoDBService()
+        # Post-Insert Duplicate Detection: Safety net only (should rarely trigger after pre-insert filtering)
         existing_posts = await safe_execute("FetchPosts", turso_service.fetch_all_posts)
         if existing_posts:
             duplicates = await safe_execute("DuplicateDetection", detect_duplicates, existing_posts)
             if duplicates:
                 await safe_execute("RemoveTursoDuplicates", turso_service.remove_duplicate_posts, duplicates)
                 await safe_execute("RebakeStaticPayloads", bake_static_payloads)
+                logging.warning("[PostInsertDedup] Safety net triggered: duplicates found post-insert (unexpected after pre-filtering).")
             else:
-                logging.info("[DuplicateDetection] Database clean: 0 duplicate articles detected.")
+                logging.info("[PostInsertDedup] Safety net clean: 0 duplicate articles detected post-insert.")
 
         logging.info("=" * 78)
         logging.info("[Pipeline] Targeted micro-dispatch cycle completed successfully.")

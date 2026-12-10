@@ -5,52 +5,13 @@ import json
 import base64
 import logging
 from service.tursodb.client import TursoDBService
+from config.constants import AUTHORS_BY_CATEGORY, get_author_for_category, DEVELOPER_AUTHOR
 
 def calculate_reading_time(content: str) -> str:
-    """Calculates human-readable estimated reading time based on 200 wpm standard."""
-    if not content:
-        return "3 min"
-    words = len(content.split())
-    minutes = max(1, round(words / 200))
-    return f"{minutes} min"
-
-
-AUTHORS_BY_CATEGORY = {
-    "AI & ML": {
-        "name": "Nexus",
-        "role": "News Macro AI & Machine Intelligence Editor",
-        "avatar": "https://newsmacro.com/avatar-nexus.webp"
-    },
-    "Advancement": {
-        "name": "Aether",
-        "role": "News Macro AI Advancement & Technology Editor",
-        "avatar": "https://newsmacro.com/avatar-aether.webp"
-    },
-    "Geopolitics & Defense": {
-        "name": "Echo",
-        "role": "News Macro AI Geopolitics & Defense Editor",
-        "avatar": "https://newsmacro.com/avatar-echo.webp"
-    },
-    "Finance & Markets": {
-        "name": "Lucid",
-        "role": "News Macro AI Finance & Markets Editor",
-        "avatar": "https://newsmacro.com/avatar-lucid.webp"
-    }
-}
-DEFAULT_AUTHOR = AUTHORS_BY_CATEGORY["Finance & Markets"]
-
-def get_author_for_category(categories):
-    cats = categories if isinstance(categories, list) else [str(categories)]
-    cat_str = " ".join(cats).lower()
-    if "ai & ml" in cat_str or "artificial intelligence" in cat_str:
-        return AUTHORS_BY_CATEGORY["AI & ML"]
-    if "advancement" in cat_str or "tech" in cat_str:
-        return AUTHORS_BY_CATEGORY["Advancement"]
-    if "geopolitics" in cat_str or "defense" in cat_str:
-        return AUTHORS_BY_CATEGORY["Geopolitics & Defense"]
-    return AUTHORS_BY_CATEGORY["Finance & Markets"]
-
-AUTHORS_ROTATION = list(AUTHORS_BY_CATEGORY.values())
+    """Estimate reading time in minutes from word count."""
+    words = len((content or "").split())
+    minutes = max(1, (words + 199) // 200)
+    return f"{minutes} min read"
 
 
 def extract_and_save_image(post_id: str, image_data: str, target_dirs: list) -> str:
@@ -216,7 +177,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             author = dict(raw_author)
             auth_name = author.get("name", "")
             if auth_name in ["Lucid", "Aether", "Echo", "Nexus"]:
-                matched = next((a for a in AUTHORS_ROTATION if a["name"] == auth_name), cat_author)
+                matched = next((a for a in AUTHORS_BY_CATEGORY.values() if a["name"] == auth_name), cat_author)
                 author["role"] = matched["role"]
                 author["avatar"] = matched["avatar"]
             else:
@@ -262,7 +223,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             "audioUrl": audio_url,
             "category": category,
             "author": author,
-            "source": item.get("source", "News Macro Editorial"),
+            "source": item.get("source", DEVELOPER_AUTHOR["name"]),
             "readingTime": read_time,
             "published_at": item.get("published_at", ""),
             "created_at": item.get("created_at", ""),
@@ -281,7 +242,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             "audioUrl": audio_url,
             "category": category,
             "author": author,
-            "source": item.get("source", "News Macro Editorial"),
+            "source": item.get("source", DEVELOPER_AUTHOR["name"]),
             "readingTime": read_time,
             "published_at": item.get("published_at", ""),
         }

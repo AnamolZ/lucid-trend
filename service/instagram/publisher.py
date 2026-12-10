@@ -143,7 +143,8 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         "in 5 to 6 concise lines, with a blank line between each line for clean readability, "
         "ending the final line with a thought-provoking question for readers. "
         "Follow with a blank line and 8-12 popular, relevant hashtags that suit the passage. "
-        "Plain text only, no markdown.\n\n"
+        "ANTI-CLICHÉ: Strictly forbid buzzwords ('game-changer', 'revolutionizing', 'must-watch', 'unleash', 'shatters'). "
+        "Use plain, concrete language. Avoid all emojis. Plain text only, no markdown.\n\n"
         f"Category: {category}\n"
         f"Title: {title}\n"
         f"Summary: {summary[:800]}"
@@ -189,17 +190,28 @@ def _publish_single_post(
     if not creation_id:
         raise RuntimeError(f"Missing creation_id in response: {create_resp.text}")
 
-    for _ in range(CONTAINER_MAX_POLLS):
+    # Optimized polling: Poll until terminal state (FINISHED, ERROR, EXPIRED)
+    # Status codes: FINISHED, IN_PROGRESS, ERROR, EXPIRED
+    for i in range(1, CONTAINER_MAX_POLLS + 1):
         status_resp = requests.get(
             f"{GRAPH_API_BASE}/{creation_id}",
             params={"fields": "status_code", "access_token": access_token},
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
-        status_code = status_resp.json().get("status_code")
-        if status_code == "FINISHED":
-            break
-        if status_code == "ERROR":
-            raise RuntimeError(f"Media container processing failed: {status_resp.text}")
+        if status_resp.status_code >= 400:
+            logging.warning(f"[InstagramPublish] Polling status failed ({status_resp.status_code}): {status_resp.text}")
+        else:
+            status_code = status_resp.json().get("status_code")
+            logging.info(f"[InstagramPublish] Media container status [{i}/{CONTAINER_MAX_POLLS}]: {status_code}")
+
+            if status_code == "FINISHED":
+                break
+            if status_code in ("ERROR", "EXPIRED"):
+                raise RuntimeError(f"Media container reached terminal failure state '{status_code}': {status_resp.text}")
+
+        if i == CONTAINER_MAX_POLLS:
+            raise RuntimeError(f"Media container polling timed out after {CONTAINER_MAX_POLLS} attempts.")
+
         time.sleep(CONTAINER_POLL_SECONDS)
 
     publish_resp = requests.post(
@@ -211,6 +223,43 @@ def _publish_single_post(
         raise RuntimeError(f"Media publish failed ({publish_resp.status_code}): {publish_resp.text}")
 
     return publish_resp.json().get("id")
+
+
+def _wait_for_image_ready(image_url: str, max_wait_seconds: Optional[int] = None, poll_interval: int = 5) -> bool:
+    """Poll image URL reachability until it's available or timeout expires.
+
+    Uses HEAD requests with short timeout. Returns True as soon as the URL
+    responds with HTTP 200 and a valid image Content-Type.
+    """
+    if max_wait_seconds is None:
+        max_wait_seconds = int(os.getenv("INSTAGRAM_IMAGE_WAIT_SECONDS", "30"))
+
+    elapsed = 0
+    while elapsed < max_wait_seconds:
+        try:
+            head_resp = requests.head(image_url, timeout=10, allow_redirects=True)
+            content_type = (head_resp.headers.get("Content-Type") or "").lower()
+            if head_resp.status_code == 200 and content_type.startswith("image/"):
+                logging.info(
+                    "[InstagramPublish] Image URL is ready: %s (status=%s, content_type=%s)",
+                    image_url,
+                    head_resp.status_code,
+                    content_type,
+                )
+                return True
+        except Exception:
+            pass
+
+        elapsed += poll_interval
+        time.sleep(poll_interval)
+
+    logging.warning(
+        "[InstagramPublish] Image URL not ready within %ds: %s (polled every %ss)",
+        max_wait_seconds,
+        image_url,
+        poll_interval,
+    )
+    return False
 
 
 def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
@@ -225,8 +274,7 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
     if not articles:
         return 0
 
-    logging.info("[InstagramPublish] Waiting 5 minutes for Vercel deployment to serve new images...")
-    time.sleep(300)
+    logging.info("[InstagramPublish] Waiting for Vercel deployment to serve new images...")
 
     published_count = 0
     for article in articles:
@@ -239,20 +287,11 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             logging.warning("[InstagramPublish] Skipping unsupported SVG image_url: %s", image_url)
             continue
 
-        try:
-            head_resp = requests.head(image_url, timeout=10, allow_redirects=True)
-            content_type = (head_resp.headers.get("Content-Type") or "").lower()
-            if head_resp.status_code >= 400 or not content_type.startswith("image/") or "svg" in content_type:
-                logging.warning(
-                    "[InstagramPublish] Skipping invalid image_url (%s, status=%s, content_type=%s): %s",
-                    image_url,
-                    head_resp.status_code,
-                    content_type,
-                    article.get("title"),
-                )
-                continue
-        except Exception as head_err:
-            logging.warning("[InstagramPublish] Could not verify image_url (%s): %s", image_url, head_err)
+        # Wait for the image URL to become reachable (short bounded poll, not blind 300s sleep)
+        if not _wait_for_image_ready(image_url):
+            logging.warning(
+                "[InstagramPublish] Skipping article due to unavailable image_url: %s", article.get("title")
+            )
             continue
 
         caption = (article.get("ig_caption") or "").strip() or _generate_caption(article)

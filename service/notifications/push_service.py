@@ -9,6 +9,7 @@ import urllib.request
 import urllib.error
 from dotenv import load_dotenv
 from config.settings import TEMP_DIR
+from config.constants import AUTHORS_BY_CATEGORY
 
 load_dotenv()
 
@@ -237,10 +238,10 @@ def send_article_push(article: dict) -> bool:
     raw_author = article.get("author")
     if isinstance(raw_author, dict):
         author_name = str(raw_author.get("name", "Lucid"))[:50]
-        author_role = str(raw_author.get("role", "News Macro AI Editor & Chief Intelligence Officer"))[:60]
+        author_role = str(raw_author.get("role", AUTHORS_BY_CATEGORY["Finance & Markets"]["role"]))[:60]
     else:
         author_name = str(raw_author or "Lucid")[:50]
-        author_role = "News Macro AI Editor & Chief Intelligence Officer"
+        author_role = AUTHORS_BY_CATEGORY["Finance & Markets"]["role"]
 
     read_time = str(article.get("readingTime") or article.get("reading_time") or article.get("readTime") or "3 min")[:15]
     pub_date = str(article.get("published_at") or article.get("date") or article.get("created_at") or "")[:35]

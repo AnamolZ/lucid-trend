@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from service.tursodb.client import TursoDBService
 from service.audio.synthesizer import synthesize_audio
 from service.export.static_baker import bake_static_payloads
+from config.constants import AUTHORS_BY_CATEGORY, get_author_for_category, DEVELOPER_AUTHOR
 
 _fallback_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="AsyncWorker")
 
@@ -68,41 +69,9 @@ TOPIC_FALLBACK_POOLS = {
     ]
 }
 
-AUTHORS_BY_CATEGORY = {
-    "AI & ML": {
-        "name": "Nexus",
-        "role": "News Macro AI & Machine Intelligence Editor",
-        "avatar": "https://newsmacro.com/avatar-nexus.webp",
-    },
-    "Advancement": {
-        "name": "Aether",
-        "role": "News Macro AI Advancement & Technology Editor",
-        "avatar": "https://newsmacro.com/avatar-aether.webp",
-    },
-    "Geopolitics & Defense": {
-        "name": "Echo",
-        "role": "News Macro AI Geopolitics & Defense Editor",
-        "avatar": "https://newsmacro.com/avatar-echo.webp",
-    },
-    "Finance & Markets": {
-        "name": "Lucid",
-        "role": "News Macro AI Finance & Markets Editor",
-        "avatar": "https://newsmacro.com/avatar-lucid.webp",
-    },
-}
 AUTHORS = list(AUTHORS_BY_CATEGORY.values())
 AUTHOR = AUTHORS_BY_CATEGORY["Finance & Markets"]
 
-def get_author_for_category(categories):
-    cats = categories if isinstance(categories, list) else [str(categories)]
-    cat_str = " ".join(cats).lower()
-    if "ai & ml" in cat_str or "artificial intelligence" in cat_str:
-        return AUTHORS_BY_CATEGORY["AI & ML"]
-    if "advancement" in cat_str or "tech" in cat_str:
-        return AUTHORS_BY_CATEGORY["Advancement"]
-    if "geopolitics" in cat_str or "defense" in cat_str:
-        return AUTHORS_BY_CATEGORY["Geopolitics & Defense"]
-    return AUTHORS_BY_CATEGORY["Finance & Markets"]
 _image_synthesis_lock = threading.Lock()
 
 
@@ -176,7 +145,11 @@ def _dispatch_visual_and_audio_task(post_id: str, prompt: str, title: str, descr
 
 
 def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
-    """Inserts articles into Turso libSQL and triggers server-side audio & static edge baking."""
+    """Inserts articles into Turso libSQL and triggers server-side audio & static edge baking.
+
+    NOTE: Semantic duplicate filtering is now performed BEFORE calling this function (in main.py).
+    This function focuses on document preparation, Turso insertion, asset generation, and static baking.
+    """
     if isinstance(data_or_path, list):
         data = data_or_path
     elif isinstance(data_or_path, str) and os.path.exists(data_or_path):
@@ -223,46 +196,16 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
             "thumbnail": item.get("thumbnail") or fallback_img,
             "audio_url": item.get("audio_url") or (f"/audio/{post_id}.m4a" if post_id else ""),
             "author": assigned_author,
-            "source": item.get("source") or "News Macro Editorial",
+            "source": item.get("source") or DEVELOPER_AUTHOR["name"],
             "published_at": item.get("published_at") or item.get("date") or now_iso,
         }
         prepared_documents.append(doc)
 
-    # 1. Pre-Insertion Semantic Deduplication against existing database posts
-    try:
-        from service.data_cleaning.gemini import are_articles_semantic_duplicates
-        if not existing_recent:
-            turso_service = TursoDBService()
-            existing_recent = turso_service.fetch_recent_posts_for_export(limit=50)
-
-        unique_docs = []
-        for doc in prepared_documents:
-            is_dup = False
-            for exist in existing_recent:
-                if doc.get("id") == exist.get("id") or are_articles_semantic_duplicates(doc, exist):
-                    logging.info(f"[InsertPosts] Skipping semantic duplicate of '{exist.get('title')}': '{doc.get('title')}'")
-                    is_dup = True
-                    break
-
-            if not is_dup:
-                for accepted in unique_docs:
-                    if are_articles_semantic_duplicates(doc, accepted):
-                        logging.info(f"[InsertPosts] Skipping batch duplicate of '{accepted.get('title')}': '{doc.get('title')}'")
-                        is_dup = True
-                        break
-
-            if not is_dup:
-                unique_docs.append(doc)
-
-        prepared_documents = unique_docs
-    except Exception as dedup_err:
-        logging.warning(f"[InsertPosts] Pre-deduplication check warning: {dedup_err}")
-
     if not prepared_documents:
-        logging.info("[InsertPosts] All incoming articles were semantic duplicates of existing dispatches. Skipping insertion.")
+        logging.info("[InsertPosts] No articles to process after preparation.")
         return []
 
-    # 2. Write to Turso libSQL (Single Source of Truth)
+    # Write to Turso libSQL (Single Source of Truth)
     try:
         retention = int(os.getenv("RETENTION_DAYS", "90"))
         inserted_ids = turso_service.insert_documents(prepared_documents, purge_older_than_days=retention)
@@ -272,7 +215,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
     except Exception as turso_err:
         logging.error(f"[InsertPosts] Turso insertion failed: {turso_err}")
 
-    # 2. Dispatch generation (Visuals + Audio Narration)
+    # Dispatch generation (Visuals + Audio Narration)
     futures = []
     is_standalone_cli = "--once" in sys.argv or "--now" in sys.argv
     use_celery = bool(os.getenv("CELERY_BROKER_URL")) and not os.getenv("GITHUB_ACTIONS") and not is_standalone_cli
@@ -313,7 +256,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
             except Exception as e:
                 logging.warning(f"[InsertPosts] Asset generation error: {e}")
 
-    # 3. Initial Static Payload Bake (only if not already baked by awaited worker tasks)
+    # Initial Static Payload Bake (only if not already baked by awaited worker tasks)
     if not (futures and (os.getenv("GITHUB_ACTIONS") or "--once" in sys.argv)):
         try:
             bake_static_payloads()

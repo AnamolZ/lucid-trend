@@ -5,6 +5,7 @@ import time
 import re
 import logging
 from difflib import SequenceMatcher
+from config.constants import ANTI_CLICHE_WORDS
 
 def _clean_json_syntax(text: str) -> str:
     """Removes trailing commas and normalizes JSON text prior to parsing."""
@@ -117,9 +118,8 @@ STOPWORDS = {
     'the', 'a', 'an', 'is', 'in', 'on', 'of', 'and', 'for', 'with', 'to', 'at', 'by', 'from',
     'up', 'down', 'over', 'under', 'new', 'as', 'it', 'its', 'their', 'how', 'why', 'what',
     'after', 'into', 'inside', 'under', 'post', 'daily', 'editorial', 'unveils', 'reveals',
-    'announces', 'shatters', 'breaks', 'rattles', 'shakes', 'inside', 'massive', 'major',
-    'first', 'ahead', 'leaps', 'near', 'nears', 'threatens', 'disrupts', 'pushes', 'marks'
-}
+    'announces'
+} | set(ANTI_CLICHE_WORDS)
 
 FINANCIAL_SYNONYMS = {
     'fed': 'federal reserve',
@@ -233,8 +233,15 @@ def are_articles_semantic_duplicates(doc_a: dict, doc_b: dict) -> bool:
         return True
 
     # Detection 2: Same primary entity + same numerical metric
+    # Edge case: If article mentions a single unique entity, don't flag as duplicate just because it references
+    # common entities like 'US' or 'Apple' unless they share significant specific quantitative metrics.
     if (ent_a & ent_b) and (met_a & met_b):
-        return True
+        # Strengthen: Only duplicate if they share at least one unique (non-generic) entity
+        if any(e not in {'us', 'usa', 'united states', 'uk', 'britain', 'eu'} for e in (ent_a & ent_b)):
+            return True
+        # If they only share generic entities, look for tighter lexical overlap
+        if len(tok_a & tok_b) >= 8:
+            return True
 
     # Detection 3: Title Token Jaccard & Overlap
     tit_inter = tit_a & tit_b

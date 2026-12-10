@@ -1,5 +1,6 @@
 """Live intelligence scout discovering verified 24h developments per category without static RSS."""
 
+import os
 import logging
 import urllib.request
 import urllib.parse
@@ -7,6 +8,7 @@ import xml.etree.ElementTree as ET
 from typing import List, Dict
 
 from service.data_cleaning.gemini import are_articles_semantic_duplicates
+from config.constants import DEFAULT_DOSSIER_TOP_K
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +106,38 @@ def scout_category_intel(category_key: str, queries: List[str], max_items: int =
     logger.info(f"[LiveScout] Scouted {len(articles)} verified real-time items for category '{category_key}'.")
     return articles
 
+DOSSIER_TOP_K = int(os.getenv("DOSSIER_TOP_K", str(DEFAULT_DOSSIER_TOP_K)))
+
+def _condense_article(art: Dict[str, str]) -> str:
+    """Condense a scouted article to essential fields only: headline, published time, and brief key details."""
+    lines = []
+    title = art.get("title", "").strip()
+    if title:
+        lines.append(f"Headline: {title}")
+    published = art.get("published", "").strip()
+    if published:
+        lines.append(f"Published: {published}")
+    snippet = art.get("snippet", "").strip()
+    # If there's a brief snippet/description, include 1 line of key details (trim to ~120 chars)
+    if snippet:
+        trimmed = snippet.replace("\n", " ").strip()
+        if len(trimmed) > 120:
+            trimmed = trimmed[:117] + "..."
+        lines.append(f"Details: {trimmed}")
+    # Omit verbose blocks: full source link, raw description, duplicate metadata
+    return "  |  ".join(lines)
+
 def format_category_dossier(articles: List[Dict[str, str]], exclusions: List[str]) -> str:
-    """Formats raw intelligence and injects category-specific exclusion mandates."""
+    """Formats raw intelligence and injects category-specific exclusion mandates.
+
+    Limits display to the top-K highest-signal articles (configurable via DOSSIER_TOP_K env var,
+    default 5) and condenses each item to essential fields only to reduce prompt token bloat.
+    """
     sections = []
     candidates = _filter_fresh_candidates(articles, exclusions)
+
+    # Truncate to top-K most-relevant candidates before formatting
+    top_candidates = candidates[:DOSSIER_TOP_K]
 
     if exclusions:
         sections.append("CRITICAL EXCLUSION MANDATE (ALREADY PUBLISHED STORIES):")
@@ -117,15 +147,11 @@ def format_category_dossier(articles: List[Dict[str, str]], exclusions: List[str
         sections.append("")
 
     sections.append("VERIFIED REAL-TIME 24-HOUR INTELLIGENCE CANDIDATES:")
-    if not candidates:
+    if not top_candidates:
         sections.append("No candidates retrieved from live scout. Identify the single most significant breaking 24h event in this category.")
     else:
-        for idx, art in enumerate(candidates, 1):
-            sections.append(f"[{idx}] {art['title']}")
-            if art.get("published"):
-                sections.append(f"    Published: {art['published']}")
-            if art.get("link"):
-                sections.append(f"    Source Link: {art['link']}")
-            sections.append("")
+        for idx, art in enumerate(top_candidates, 1):
+            condensed = _condense_article(art)
+            sections.append(f"[{idx}] {condensed}")
 
     return "\n".join(sections)

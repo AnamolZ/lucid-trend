@@ -181,7 +181,7 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
     if not data_uri:
         raise HTTPException(
             status_code=500,
-            detail="Failed to generate image across all Hugging Face keys after retries."
+            detail="Failed to generate image across all providers (Cloudflare/Pollinations/HF)."
         )
 
     filename = f"flux_{int(time.time())}_{uuid.uuid4().hex[:6]}.png"

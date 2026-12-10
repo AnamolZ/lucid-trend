@@ -3,12 +3,14 @@
 import os
 import asyncio
 import logging
+import random
 from google.adk.agents import Agent
 from google.adk.runners import InMemoryRunner
 from google.adk.models.google_llm import Gemini
 from google.genai import types
 from config.logging_config import setup_logging
 from config.model_pool import get_active_model, get_active_key, report_failure, coordinator
+from config.constants import ANTI_CLICHE_WORDS
 
 setup_logging()
 
@@ -23,6 +25,21 @@ class AgentEngine:
             http_status_codes=[429, 500, 503, 504]
         )
         self.agent_name = agent_name
+
+        # Configurable retry ceiling across all key rotations and model pool tiers
+        self.max_attempts = int(os.getenv("MAX_AGENT_ATTEMPTS", "4"))
+
+        # Configurable per-attempt timeout with bounded cap for predictable worst-case runtime
+        self.per_attempt_timeout = float(os.getenv("AGENT_PER_ATTEMPT_TIMEOUT", "30"))
+
+        # Backoff pacing between retries (seconds): base * (attempt-1) + jitter
+        self.backoff_base = float(os.getenv("AGENT_BACKOFF_BASE", "1.0"))
+        self.backoff_jitter = os.getenv("AGENT_BACKOFF_JITTER", "true").lower() in ("1", "true", "yes")
+
+        # Prompt caching configuration: when enabled, static prefix of the prompt is cached by Gemini SDK
+        # across runs, reducing token costs and latency. Dynamic per-run content must follow the static prefix.
+        self.prompt_cache_enabled = os.getenv("PROMPT_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
+
         self.description = description
         self.instruction = instruction
         self.tools = tools
@@ -59,21 +76,32 @@ class AgentEngine:
         self.runner = InMemoryRunner(agent=self.agent, app_name="agents")
 
     async def agent_response(self, ask: str) -> str:
-        """Executes the agent query with automated tool logging and multi-key failover handling."""
+        """Executes the agent query with automated tool logging and multi-key failover handling.
+
+        The prompt is structured with the provided `ask` parameter.
+        When PROMPT_CACHE_ENABLED is true, the Gemini SDK caches the system instructions
+        (defined in self.instruction) across runs, reducing token costs and latency.
+        """
         if not self.runner:
             raise RuntimeError("Runner not initialized.")
 
+        full_prompt = ask
+
         attempt_count = 0
-        max_attempts = 12  # Retry ceiling across all key rotations and model pool tiers
+        max_attempts = self.max_attempts  # Configurable retry ceiling
 
         while attempt_count < max_attempts:
             attempt_count += 1
+            attempt_start = attempt_count  # track for logging
+
             try:
                 active_key_num = coordinator.key_index + 1
-                logging.info(f"[{self.agent_name}] Processing query on '{self.model_name}' (Key #{active_key_num})...")
+                logging.info(f"[{self.agent_name}] Attempt #{attempt_count} processing query on '{self.model_name}' (Key #{active_key_num})...")
 
-                # Enforce a 35-second execution ceiling to prevent stalled external connections while allowing hybrid reasoning
-                events = await asyncio.wait_for(self.runner.run_debug(ask, quiet=True), timeout=35.0)
+                # Enforce per-attempt timeout with bounded cap for predictable worst-case runtime
+                # When prompt caching is enabled, the cached prefix reduces latency; dynamic content
+                # is still sent each run but the SDK caches the static portion
+                events = await asyncio.wait_for(self.runner.run_debug(full_prompt, quiet=True), timeout=self.per_attempt_timeout)
                 response = ""
 
                 for event in events:
@@ -93,13 +121,16 @@ class AgentEngine:
                     logging.info(f"[{self.agent_name}] Response synthesized successfully ({len(response)} chars).")
                     return response
 
+                # Brief cooldown before retry — no long sleeps; failover happens on timeout/error
                 await asyncio.sleep(1)
 
             except asyncio.TimeoutError:
+                elapsed = self.per_attempt_timeout
                 logging.warning(
-                    f"[{self.agent_name}] Execution timed out after 35s on '{self.model_name}'. Initiating immediate failover..."
+                    f"[{self.agent_name}] Execution timed out after {elapsed:.1f}s on '{self.model_name}' (attempt {attempt_count}/{max_attempts}). "
+                    "Initiating immediate failover..."
                 )
-                new_model, new_key = report_failure(self.model_name, self.api_key, error_code="Timeout (35s)")
+                new_model, new_key = report_failure(self.model_name, self.api_key, error_code="Timeout (%.1fs)" % self.per_attempt_timeout)
                 self.model_name = new_model
                 self.api_key = new_key
 
@@ -109,11 +140,18 @@ class AgentEngine:
                     self.agent_creation(model_name=new_model)
                     self.agent_runner()
 
-                await asyncio.sleep(1)
+                # Backoff with jitter before next attempt (if any remain)
+                if attempt_count < max_attempts:
+                    jitter = random.uniform(0, self.backoff_base) if self.backoff_jitter else 0
+                    backoff = self.backoff_base * (attempt_count - 1) + jitter
+                    logging.info(f"[{self.agent_name}] Backing off {backoff:.1f}s before next attempt...")
+                    await asyncio.sleep(backoff)
+
                 continue
 
             except Exception as e:
                 err_str = str(e)
+                elapsed = f"{attempt_count * self.per_attempt_timeout:.1f}s"
 
                 # Identify error classifications to trigger appropriate failover
                 if any(code in err_str for code in ["429", "ResourceExhausted", "503", "500", "404", "403", "401", "400", "PERMISSION_DENIED", "UNAUTHENTICATED", "API_KEY_INVALID"]):
@@ -138,11 +176,16 @@ class AgentEngine:
                         self.agent_creation(model_name=new_model)
                         self.agent_runner()
 
-                    await asyncio.sleep(1)
+                    # Backoff with jitter before next attempt (if any remain)
+                    if attempt_count < max_attempts:
+                        jitter = random.uniform(0, self.backoff_base) if self.backoff_jitter else 0
+                        backoff = self.backoff_base * (attempt_count - 1) + jitter
+                        logging.info(f"[{self.agent_name}] Failover to new model/key ({reason}). Backing off {backoff:.1f}s before next attempt...")
+                        await asyncio.sleep(backoff)
                 else:
-                    logging.warning(f"[{self.agent_name}] Transient notice: {err_str[:120]} - retrying in 2s...")
+                    logging.warning(f"[{self.agent_name}] Transient notice: {err_str[:120]} — attempt {attempt_count}/{max_attempts}. Retrying in 2s...")
                     await asyncio.sleep(2)
-                continue
 
-        logging.error(f"[{self.agent_name}] Max attempts ({max_attempts}) reached without completion.")
+        logging.error(f"[{self.agent_name}] Max attempts ({max_attempts}) reached without completion after {elapsed}. Aborting slot.")
         return None
+

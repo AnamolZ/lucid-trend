@@ -18,6 +18,7 @@ import urllib.request
 import urllib.parse
 import urllib.error
 from dotenv import load_dotenv
+from config.constants import ANTI_CLICHE_WORDS
 
 load_dotenv()
 
@@ -44,7 +45,8 @@ _SLOP_TOKEN_RE = re.compile(
     r"\b(8k|4k|octane\s*render|unreal\s*engine|hyper-?detailed|hyper-?realistic|photorealistic|"
     r"cinematic\s+lighting|cinematic\s+digital\s+illustration|digital\s+illustration|"
     r"concept\s+art|3d\s+render|holographic|hologram|futuristic|sci-?fi|cyberpunk|"
-    r"neon\s+glow|glowing\s+neon|obsidian|masterpiece|trending\s+on\s+artstation)\b",
+    r"neon\s+glow|glowing\s+neon|obsidian|masterpiece|trending\s+on\s+artstation|"
+    + "|".join([re.escape(w) for w in ANTI_CLICHE_WORDS if len(w) > 3]) + r")\b",
     re.IGNORECASE,
 )
 

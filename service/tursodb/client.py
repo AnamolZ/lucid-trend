@@ -7,6 +7,7 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
+from config.constants import DEVELOPER_AUTHOR
 
 load_dotenv()
 
@@ -141,7 +142,7 @@ class TursoDBService:
             audio_url = doc.get("audio_url") or ""
             category = json.dumps(doc.get("category", ["General"])) if isinstance(doc.get("category"), list) else str(doc.get("category") or "General")
             author = json.dumps(doc.get("author")) if isinstance(doc.get("author"), dict) else str(doc.get("author") or "")
-            source = doc.get("source", "News Macro Editorial")
+            source = doc.get("source", DEVELOPER_AUTHOR["name"])
             now_iso = datetime.now(timezone.utc).isoformat()
             published_at = doc.get("published_at") or doc.get("date") or now_iso
 

@@ -13,17 +13,14 @@ from service.tursodb.client import TursoDBService
 from service.export.static_baker import bake_static_payloads
 from template.notify_subscriber import notify_subscriber_template
 from config.logging_config import setup_logging
+from config.constants import DEVELOPER_AUTHOR, get_author_for_category
 
 setup_logging()
 load_dotenv()
 
 SMTP_SERVER = os.getenv("SMTP_SERVER")
 SMTP_USER = os.getenv("SMTP_USER")
-AUTHOR = {
-    "name": "Anamol Dhakal",
-    "role": "Backend System Developer",
-    "avatar": "https://www.anamoldhakal.com.np/images/about-2.jpg"
-}
+AUTHOR = DEVELOPER_AUTHOR
 DEFAULT_IMAGE = "https://api.imghippo.com/files/dRXB7409pm.png"
 
 REDIS_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
