@@ -274,6 +274,22 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
     if not articles:
         return 0
 
+    allowed_keywords = ("finance", "economy", "market", "crypto", "bitcoin", "business")
+    filtered_articles = []
+    for article in articles:
+        raw_cat = article.get("category") or ""
+        cat_text = " ".join(raw_cat).lower() if isinstance(raw_cat, list) else str(raw_cat).lower()
+        if any(kw in cat_text for kw in allowed_keywords):
+            filtered_articles.append(article)
+        else:
+            logging.info("[InstagramPublish] Skipping non-finance/crypto article (%s): %s", cat_text, article.get("title"))
+
+    if not filtered_articles:
+        logging.info("[InstagramPublish] No finance/economy/crypto articles to publish.")
+        return 0
+
+    articles = filtered_articles
+
     logging.info("[InstagramPublish] Waiting for Vercel deployment to serve new images...")
 
     published_count = 0
