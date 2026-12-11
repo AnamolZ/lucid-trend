@@ -278,8 +278,11 @@ def enhance_feed_file(feed_path):
                 try:
                     with open(post_file_path, 'r', encoding='utf-8') as f:
                         post_data = json.load(f)
-                    # Merge and enhance
-                    merged_post = {**post_data, **post}
+                    # Merge SEO fields without overwriting the full article content in posts/<id>.json
+                    merged_post = {
+                        **post_data,
+                        **{k: v for k, v in post.items() if k != "content" or not post_data.get("content")},
+                    }
                     enhanced_post_data = enhance_post_seo(merged_post)
                     with open(post_file_path, 'w', encoding='utf-8') as f:
                         json.dump(enhanced_post_data, f, indent=2, ensure_ascii=False)
