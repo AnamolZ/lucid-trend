@@ -47,11 +47,11 @@ jobs:
         with:
           path: lucid-trend
 
-      - name: Check out news-pluk (Static Delivery Platform)
+      - name: Check out news-macro (Static Delivery Platform)
         uses: actions/checkout@v7
         with:
-          repository: AnamolZ/news-pluk
-          path: news-pluk
+          repository: AnamolZ/news-macro
+          path: news-macro
           token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
           ref: main
 
@@ -86,7 +86,7 @@ jobs:
               print('[Idempotency] Force run requested. Proceeding with execution.')
               sys.exit(0)
 
-          feed_path = '../news-pluk/public/api/feed.json'
+          feed_path = '../news-macro/public/api/feed.json'
           if not os.path.exists(feed_path):
               print(f'[Idempotency] {feed_path} not found. Proceeding with execution.')
               sys.exit(0)
@@ -145,6 +145,12 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'newsmacro-media' }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
+          R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
           SKIP_PUSH_NOTIFICATIONS: "1"
           TZ: Asia/Kathmandu
         run: |
@@ -165,35 +171,77 @@ jobs:
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GOOGLE_API_KEYS: ${{ secrets.GOOGLE_API_KEYS }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'newsmacro-media' }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
+          R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
         run: |
-          uv run python -c "from service.export.static_baker import bake_static_payloads; res = bake_static_payloads(limit=750, feed_limit=56); print('Baked payloads:', res)"
+          uv run python -c "import asyncio; from service.export.static_baker import bake_static_payloads; res = asyncio.run(bake_static_payloads(limit=750, feed_limit=56)); print('Baked payloads:', res)"
           uv run python -c "
-          import json, os
+          import asyncio, json, os, requests
           from service.instagram.publisher import create_ig_card, _generate_caption
-          with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
-              posts = json.load(f).get('posts', [])
-          if posts:
+          from service.storage.r2_client import get_r2_client
+
+          async def build_ig_card():
+              feed_file = '../news-macro/public/api/feed.json'
+              if not os.path.exists(feed_file):
+                  return
+              with open(feed_file, 'r', encoding='utf-8') as f:
+                  posts = json.load(f).get('posts', [])
+              if not posts:
+                  return
               p = posts[0]
               pid = p.get('id')
-              src = f'../news-pluk/public/images/{pid}.jpg'
-              dst = f'../news-pluk/public/images/{pid}-ig.jpg'
-              if pid and os.path.exists(src):
-                  caption = _generate_caption(p)
-                  with open('/tmp/ig_caption.txt', 'w', encoding='utf-8') as cf:
-                      cf.write(caption)
-                  first_line = next((l.strip() for l in caption.splitlines() if l.strip()), '')
-                  create_ig_card(src, dst, p.get('title', ''), first_line or p.get('summary') or '')
-                  print('Created IG card:', dst)
+              if not pid:
+                  return
+              local_src = f'../news-macro/public/images/{pid}.jpg'
+              src_url = (p.get('image') or p.get('image_url') or '').strip()
+              tmp_src = f'/tmp/{pid}.jpg'
+              if os.path.exists(local_src):
+                  src = local_src
+              elif src_url.startswith(('http://', 'https://')):
+                  resp = requests.get(src_url, timeout=20)
+                  resp.raise_for_status()
+                  with open(tmp_src, 'wb') as imgf:
+                      imgf.write(resp.content)
+                  src = tmp_src
+              else:
+                  return
+              caption = _generate_caption(p)
+              with open('/tmp/ig_caption.txt', 'w', encoding='utf-8') as cf:
+                  cf.write(caption)
+              first_line = next((l.strip() for l in caption.splitlines() if l.strip()), '')
+              tmp_dst = f'/tmp/{pid}-ig.jpg'
+              create_ig_card(src, tmp_dst, p.get('title', ''), first_line or p.get('description') or p.get('summary') or '')
+              r2 = get_r2_client()
+              if r2 and r2.is_available:
+                  with open(tmp_dst, 'rb') as df:
+                      ig_url = await r2.upload_bytes(df.read(), f'images/{pid}-ig.jpg', content_type='image/jpeg')
+                  with open('/tmp/ig_image_url.txt', 'w', encoding='utf-8') as uf:
+                      uf.write(ig_url)
+                  print('Uploaded IG card to R2:', ig_url)
+              else:
+                  os.makedirs('../news-macro/public/images', exist_ok=True)
+                  dst = f'../news-macro/public/images/{pid}-ig.jpg'
+                  with open(tmp_dst, 'rb') as sf, open(dst, 'wb') as df:
+                      df.write(sf.read())
+                  print('Created local IG card:', dst)
+
+          asyncio.run(build_ig_card())
           "
 
-      - name: Deploy Flat CDN Assets to news-pluk
+      - name: Deploy Flat CDN Assets to news-macro
         if: steps.check_idempotency.outputs.skip != 'true'
         id: deploy_cdn
-        working-directory: news-pluk
+        working-directory: news-macro
         run: |
           git config --global user.name "Anamol"
           git config --global user.email "anmoldkl971@gmail.com"
-          git add public/api public/images public/audio
+          git add public/api
+          [ -d public/images ] && git add public/images || true
+          [ -d public/audio ] && git add public/audio || true
           if git diff --staged --quiet; then
             echo "No new static dispatches to deploy."
             echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -245,7 +293,7 @@ jobs:
           import json, os
           from service.instagram.publisher import publish_articles_to_instagram
 
-          with open('../news-pluk/public/api/feed.json', 'r', encoding='utf-8') as f:
+          with open('../news-macro/public/api/feed.json', 'r', encoding='utf-8') as f:
               posts = json.load(f).get('posts', [])
           if posts:
               latest = dict(posts[0])
@@ -253,12 +301,17 @@ jobs:
                   with open('/tmp/ig_caption.txt', 'r', encoding='utf-8') as cf:
                       latest['ig_caption'] = cf.read().strip()
               pid = latest.get('id')
-              if pid and os.path.exists(f'../news-pluk/public/images/{pid}-ig.jpg'):
+              if os.path.exists('/tmp/ig_image_url.txt'):
+                  with open('/tmp/ig_image_url.txt', 'r', encoding='utf-8') as uf:
+                      latest['image_url'] = uf.read().strip()
+              elif pid and os.path.exists(f'../news-macro/public/images/{pid}-ig.jpg'):
                   latest['image_url'] = f'https://www.newsmacro.com/images/{pid}-ig.jpg'
               else:
-                  img = (latest.get('image_url') or '').strip()
-                  if not img.startswith(('http://', 'https://')) and pid:
-                      latest['image_url'] = f'https://www.newsmacro.com/images/{pid}.jpg'
+                  img = (latest.get('image') or latest.get('image_url') or '').strip()
+                  if img.startswith(('http://', 'https://')):
+                      latest['image_url'] = img
+                  elif pid:
+                      latest['image_url'] = f'https://cdn.newsmacro.com/images/{pid}.jpg'
               count = publish_articles_to_instagram([latest])
               print(f'[InstagramPublish] Published {count} post(s) to Instagram.')
           "

@@ -34,6 +34,8 @@ class TursoDBService:
             for arg in stmt.get("args", []):
                 if arg is None:
                     args_payload.append({"type": "null"})
+                elif isinstance(arg, int) and not isinstance(arg, bool):
+                    args_payload.append({"type": "integer", "value": str(arg)})
                 else:
                     args_payload.append({"type": "text", "value": str(arg)})
 
@@ -57,7 +59,12 @@ class TursoDBService:
 
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+                for idx, r in enumerate(data.get("results", [])):
+                    if r.get("type") == "error":
+                        err_msg = r.get("error", {}).get("message", "Unknown Turso SQL error")
+                        logging.error(f"[TursoDB] Statement #{idx} error: {err_msg}")
+                return data
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
             logging.error(f"[TursoDB] Pipeline HTTP Error {e.code}: {err_body}")
@@ -77,10 +84,43 @@ class TursoDBService:
         cutoff_space = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
         logging.info(f"[TursoDB] Purging posts older than {days} days (cutoff: {cutoff_iso})...")
         try:
+            # Fetch IDs first so we can also clean up orphaned R2 assets
+            id_res = self.execute(
+                "SELECT id FROM posts WHERE published_at < ? OR (published_at IS NULL AND created_at < ?);",
+                [cutoff_iso, cutoff_space],
+            )
+            expired_rows = id_res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
+            expired_ids = [
+                (r[0].get("value") if isinstance(r[0], dict) else r[0])
+                for r in expired_rows
+                if r and r[0]
+            ]
+
             sql = "DELETE FROM posts WHERE published_at < ? OR (published_at IS NULL AND created_at < ?);"
             res = self.execute(sql, [cutoff_iso, cutoff_space])
             affected = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("affected_row_count", 0)
             logging.info(f"[TursoDB] Purge executed: {affected} expired articles removed.")
+
+            if expired_ids:
+                try:
+                    import asyncio
+                    from service.storage.r2_client import get_r2_client
+
+                    r2 = get_r2_client()
+                    if r2 and r2.is_available:
+                        keys_to_delete = []
+                        for pid in expired_ids:
+                            keys_to_delete.extend([
+                                f"images/{pid}.jpg",
+                                f"images/{pid}.webp",
+                                f"images/{pid}_shorts.jpg",
+                                f"images/{pid}-ig.jpg",
+                                f"audio/{pid}.m4a",
+                            ])
+                        asyncio.run(r2.delete_objects(keys_to_delete))
+                except Exception as r2_err:
+                    logging.warning(f"[TursoDB] Non-fatal R2 cleanup warning during purge: {r2_err}")
+
             return affected
         except Exception as e:
             logging.error(f"[TursoDB] Error purging old posts: {e}")
@@ -224,7 +264,7 @@ class TursoDBService:
         posts = []
         chunk_size = 30
         offset = 0
-        target_limit = min(limit, 100) if limit else 56
+        target_limit = limit if limit else 56
 
         while len(posts) < target_limit:
             current_fetch = min(chunk_size, target_limit - len(posts))

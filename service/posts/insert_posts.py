@@ -195,22 +195,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
         logging.info("[InsertPosts] No articles to process.")
         return []
 
-    # Determine author rotation offset from the most recent database post (50-50 split)
-    author_offset = 0
-    existing_recent = []
-    try:
-        turso_service = TursoDBService()
-        existing_recent = turso_service.fetch_recent_posts_for_export(limit=80)
-        if existing_recent:
-            last_author = existing_recent[0].get("author")
-            last_name = last_author.get("name") if isinstance(last_author, dict) else str(last_author or "")
-            if "Anamol" in last_name:
-                author_offset = 1  # Next post is assigned to Bina Pokhrel
-            else:
-                author_offset = 0  # Next post is assigned to Anamol Dhakal
-    except Exception as e:
-        logging.warning(f"[InsertPosts] Could not determine last author from DB: {e}")
-
+    turso_service = TursoDBService()
     prepared_documents = []
     for idx, item in enumerate(data):
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -226,7 +211,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
             **item,
             "image": item.get("image") or fallback_img,
             "thumbnail": item.get("thumbnail") or fallback_img,
-            "audio_url": item.get("audio_url") or (f"/audio/{post_id}.m4a" if post_id else ""),
+            "audio_url": item.get("audio_url") or "",
             "author": assigned_author,
             "source": item.get("source") or DEVELOPER_AUTHOR["name"],
             "published_at": item.get("published_at") or item.get("date") or now_iso,
@@ -246,6 +231,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
         turso_service.sync_breaking_news_tag(keep_count=8)
     except Exception as turso_err:
         logging.error(f"[InsertPosts] Turso insertion failed: {turso_err}")
+        return []
 
     # Dispatch generation (Visuals + Audio Narration)
     futures = []

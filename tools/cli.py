@@ -300,9 +300,13 @@ def handle_rotate_key(server_url: str, args):
         print("\n[ERROR] Master password cannot be empty.\n")
         sys.exit(1)
 
+    raw_key = getattr(args, "key", None)
+    api_key = resolve_api_key(raw_key)
+
     try:
         resp = requests.post(
             f"{server_url.rstrip('/')}/api/v1/auth/rotate-key",
+            headers={"X-API-Key": api_key},
             json={"master_password": master_pwd},
             timeout=10
         )

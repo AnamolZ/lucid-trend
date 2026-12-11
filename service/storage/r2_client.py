@@ -144,6 +144,8 @@ class R2Client:
             return "image/webp"
         elif ext == "mp3":
             return "audio/mpeg"
+        elif ext in ("m4a", "mp4"):
+            return "audio/mp4"
         elif ext == "wav":
             return "audio/wav"
         elif ext == "ogg":
@@ -161,6 +163,7 @@ class R2Client:
         key: str,
         content_type: Optional[str] = None,
         metadata: Optional[dict] = None,
+        cache_control: str = "public, max-age=31536000, immutable",
     ) -> str:
         """Upload bytes to R2 and return public URL.
 
@@ -183,7 +186,7 @@ class R2Client:
         if content_type is None:
             content_type = self._guess_content_type(key, data)
 
-        extra_args = {"ContentType": content_type}
+        extra_args = {"ContentType": content_type, "CacheControl": cache_control}
         if metadata:
             extra_args["Metadata"] = metadata
 
@@ -210,6 +213,7 @@ class R2Client:
         key: str,
         content_type: Optional[str] = None,
         metadata: Optional[dict] = None,
+        cache_control: str = "public, max-age=31536000, immutable",
     ) -> str:
         """Upload a file-like object to R2 and return public URL."""
         if not self.is_available:
@@ -218,7 +222,7 @@ class R2Client:
         if content_type is None:
             content_type = self._guess_content_type(key)
 
-        extra_args = {"ContentType": content_type}
+        extra_args = {"ContentType": content_type, "CacheControl": cache_control}
         if metadata:
             extra_args["Metadata"] = metadata
 
@@ -370,7 +374,7 @@ def thumbnail_key(post_id: str, ext: str = "jpg") -> str:
     return image_key(post_id, ext)
 
 
-def audio_key(post_id: str, ext: str = "mp3") -> str:
+def audio_key(post_id: str, ext: str = "m4a") -> str:
     """Generate R2 key for article audio."""
     return f"audio/{post_id}.{ext}"
 

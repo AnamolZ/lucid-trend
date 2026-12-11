@@ -8,8 +8,9 @@ import secrets
 import base64
 import asyncio
 import logging
-from typing import Optional, List
+from typing import Optional
 from fastapi import FastAPI, Depends, HTTPException, Security, status, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,15 +33,16 @@ setup_logging()
 
 API_SECRET_KEY = os.getenv("API_SECRET_KEY")
 if not API_SECRET_KEY:
-    # Generate ephemeral key if none configured
+    # Generate ephemeral key if none configured (never log full key)
     API_SECRET_KEY = f"lt_sec_{secrets.token_hex(16)}"
-    logging.warning(f"[Security Notice] No API_SECRET_KEY found in .env; generated ephemeral key: {API_SECRET_KEY}")
+    logging.warning("[Security Notice] No API_SECRET_KEY found in .env; generated ephemeral session key.")
 
 MASTER_PASSWORD = os.getenv("MASTER_PASSWORD")
 
 def update_env_api_key(new_key: str):
     """Safely updates or inserts API_SECRET_KEY in the .env file on disk."""
-    env_path = os.path.join(os.getcwd(), ".env")
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env_path = os.path.join(base_dir, ".env")
     if os.path.exists(env_path):
         try:
             with open(env_path, "r", encoding="utf-8") as f:
@@ -66,7 +68,7 @@ def verify_api_key(
     """Validates incoming requests against the configured secret API key and logs security alerts."""
     token = header_key or (bearer_creds.credentials if bearer_creds else None)
     client_ip = request.client.host if request.client else "unknown"
-    if not token or token != API_SECRET_KEY:
+    if not token or not secrets.compare_digest(token, API_SECRET_KEY):
         masked = (token[:4] + "..." + token[-2:]) if token and len(token) > 6 else (token or "None")
         logging.warning(
             f"[Security Alert] Unauthorized access attempt from {client_ip} rejected! Invalid or missing API key (received: '{masked}')."
@@ -84,11 +86,22 @@ app = FastAPI(
     version="1.0.0"
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://newsmacro.com",
+        "https://www.newsmacro.com",
+        "http://localhost:3000",
+    ],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization"],
+)
+
 # Mount public directory to serve edge payloads (JSON only - images/audio now served from R2 CDN)
 _base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_public_dir = os.path.join(_base_dir, "public")
-if os.path.exists(_public_dir):
-    app.mount("/api", StaticFiles(directory=os.path.join(_public_dir, "api")), name="api_static")
+_public_api_dir = os.path.join(_base_dir, "public", "api")
+if os.path.exists(_public_api_dir):
+    app.mount("/api", StaticFiles(directory=_public_api_dir), name="api_static")
     # NOTE: /images and /audio are now served directly from Cloudflare R2 CDN URLs
     # Static file mounts removed - JSON payloads contain absolute R2 URLs like https://pub-xxx.r2.dev/images/xxx.jpg
 
@@ -319,7 +332,7 @@ async def rotate_key_endpoint(req: RotateKeyRequest, request: Request):
     global API_SECRET_KEY
     client_ip = request.client.host if request.client else "unknown"
 
-    if MASTER_PASSWORD and req.master_password != MASTER_PASSWORD:
+    if not MASTER_PASSWORD or not secrets.compare_digest(req.master_password, MASTER_PASSWORD):
         logging.warning(
             f"[Security Alert] Unauthorized API key rotation attempt from {client_ip} rejected! Invalid master password."
         )

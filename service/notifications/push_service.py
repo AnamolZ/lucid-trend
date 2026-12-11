@@ -75,8 +75,7 @@ def init_firebase() -> bool:
             os.path.join(base_dir, "firebase-service-account.json"),
             os.path.join(base_dir, "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
             os.path.join(os.getcwd(), "firebase-service-account.json"),
-            os.path.join(base_dir, "..", "news-pluk", "api", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
-            os.path.join(base_dir, "..", "news-pluk", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
+            os.path.join(base_dir, "..", "news-macro", "api", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
         ])
 
         key_path = next((p for p in candidates if os.path.exists(p)), None)
@@ -97,8 +96,11 @@ def init_firebase() -> bool:
 
 def _send_push_via_api_webhook(title: str, post_id: str = None, extra_data: dict = None) -> bool:
     """Fallback dispatcher: Invokes the News Macro Edge /api/notify serverless endpoint."""
-    api_url = (os.getenv("NOTIFY_API_URL") or "").strip() or "https://newsmacro.com/api/notify"
-    api_key = (os.getenv("NOTIFY_API_KEY") or "").strip() or "newsmacro_notify_secret_2026"
+    api_url = (os.getenv("NOTIFY_API_URL") or "").strip() or "https://www.newsmacro.com/api/notify"
+    api_key = (os.getenv("NOTIFY_API_KEY") or "").strip()
+    if not api_key:
+        logging.warning("[PushWebhook] NOTIFY_API_KEY not configured; skipping webhook push.")
+        return False
 
     payload = {
         "id": str(post_id or ""),
@@ -225,15 +227,16 @@ def send_article_push(article: dict) -> bool:
     # CRITICAL FIX: Turso stores raw base64 data URIs (50KB-200KB) in the image column!
     # Under NO circumstance send base64 data URIs to FCM (causes 'Message is too large' 4KB error).
     # Always resolve to the ultra-compact CDN image URL (/images/<post_id>.jpg).
+    r2_pub = (os.getenv("R2_PUBLIC_URL") or "https://cdn.newsmacro.com").rstrip("/")
     raw_img = article.get("image") or article.get("thumbnail") or ""
     if raw_img and (str(raw_img).startswith("data:") or len(str(raw_img)) > 200):
-        img = f"https://newsmacro.com/images/{post_id}.jpg" if post_id else ""
+        img = f"{r2_pub}/images/{post_id}.jpg" if post_id else ""
     elif raw_img and str(raw_img).startswith("/"):
-        img = f"https://newsmacro.com{raw_img}"
+        img = f"{r2_pub}{raw_img}" if raw_img.startswith(("/images/", "/audio/")) else f"https://www.newsmacro.com{raw_img}"
     elif raw_img and str(raw_img).startswith("http"):
         img = str(raw_img)[:200]
     else:
-        img = f"https://newsmacro.com/images/{post_id}.jpg" if post_id else ""
+        img = f"{r2_pub}/images/{post_id}.jpg" if post_id else ""
 
     raw_author = article.get("author")
     if isinstance(raw_author, dict):

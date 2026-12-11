@@ -107,7 +107,7 @@ def create_ig_card(src_path: str, dst_path: str, title: str, summary: str, logo_
 def _generate_caption(article: Dict[str, Any]) -> str:
     """Generate a concise Instagram caption with hashtags using Gemini, with a static fallback."""
     title = (article.get("title") or "").strip()
-    summary = (article.get("summary") or article.get("content") or "").strip()
+    summary = (article.get("summary") or article.get("description") or article.get("excerpt") or article.get("content") or "").strip()
     raw_cat = article.get("category") or "News"
     if isinstance(raw_cat, list):
         raw_cat = raw_cat[0] if raw_cat else "News"
@@ -247,11 +247,17 @@ def _wait_for_image_ready(image_url: str, max_wait_seconds: Optional[int] = None
                     content_type,
                 )
                 return True
+            if head_resp.status_code in (403, 405):
+                with requests.get(image_url, timeout=10, stream=True, allow_redirects=True) as get_resp:
+                    get_ct = (get_resp.headers.get("Content-Type") or "").lower()
+                    if get_resp.status_code == 200 and get_ct.startswith("image/"):
+                        return True
         except Exception:
             pass
 
         elapsed += poll_interval
-        time.sleep(poll_interval)
+        if elapsed < max_wait_seconds:
+            time.sleep(poll_interval)
 
     logging.warning(
         "[InstagramPublish] Image URL not ready within %ds: %s (polled every %ss)",
@@ -294,7 +300,7 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
 
     published_count = 0
     for article in articles:
-        image_url = (article.get("image_url") or "").strip()
+        image_url = (article.get("image_url") or article.get("image") or "").strip()
         if not image_url or not image_url.startswith(("http://", "https://")):
             logging.warning("[InstagramPublish] Skipping article without public image_url: %s", article.get("title"))
             continue

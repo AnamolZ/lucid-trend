@@ -5,7 +5,6 @@ import logging
 import asyncio
 from config.config import RootAgentConfig
 from engine.agent_engine import AgentEngine
-from engine.web_scout import fetch_recent_tech_intel, format_intel_dossier
 from config.model_pool import get_active_model, get_active_key
 from config.constants import DEFAULT_DOSSIER_TOP_K, ANTI_CLICHE_WORDS
 

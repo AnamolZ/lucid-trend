@@ -42,12 +42,18 @@ async def extract_and_upload_image(
         elif "webp" in header:
             ext = "webp"
 
-        # Check R2 availability and existence before processing
+        # Check R2 availability and existence before processing (verify all variants)
         if r2_client and r2_client.is_available:
-            key = thumbnail_key(post_id, ext) if is_thumbnail else image_key(post_id, ext)
-            if await r2_client.object_exists(key):
+            key = shorts_image_key(post_id, "jpg") if is_thumbnail else image_key(post_id, "jpg")
+            webp_key = key.rsplit(".", 1)[0] + ".webp"
+            shorts_key = key.rsplit(".", 1)[0] + "_shorts.jpg"
+            if (
+                await r2_client.object_exists(key)
+                and await r2_client.object_exists(webp_key)
+                and (is_thumbnail or await r2_client.object_exists(shorts_key))
+            ):
                 public_url = r2_client.config.public_url + "/" + key
-                logging.info(f"[StaticBaker] Image already exists in R2 for {post_id}: {public_url}")
+                logging.info(f"[StaticBaker] Image variants already exist in R2 for {post_id}: {public_url}")
                 return public_url
 
         img_bytes = base64.b64decode(encoded)
@@ -86,13 +92,13 @@ async def extract_and_upload_image(
 
         # Upload to R2 if available
         if r2_client and r2_client.is_available:
-            key = thumbnail_key(post_id, ext) if is_thumbnail else image_key(post_id, ext)
+            key = shorts_image_key(post_id, "jpg") if is_thumbnail else image_key(post_id, "jpg")
 
-            # Upload desktop version as primary (used for both image and thumbnail)
+            # Upload desktop version as primary JPEG
             public_url = await r2_client.upload_bytes(
                 desktop_bytes,
                 key,
-                content_type=f"image/{ext}" if ext != "jpg" else "image/jpeg",
+                content_type="image/jpeg",
             )
 
             # Also upload mobile WebP variant
@@ -103,20 +109,26 @@ async def extract_and_upload_image(
                 content_type="image/webp",
             )
 
-            # Upload shorts variant
-            shorts_key = key.rsplit(".", 1)[0] + "_shorts.jpg"
-            await r2_client.upload_bytes(
-                shorts_bytes,
-                shorts_key,
-                content_type="image/jpeg",
-            )
+            # Upload shorts variant for standard articles
+            if not is_thumbnail:
+                shorts_key = key.rsplit(".", 1)[0] + "_shorts.jpg"
+                await r2_client.upload_bytes(
+                    shorts_bytes,
+                    shorts_key,
+                    content_type="image/jpeg",
+                )
 
             logging.info(f"[StaticBaker] Uploaded image variants to R2 for {post_id}: {public_url}")
             return public_url
         else:
             # Fallback to local file storage
             logging.warning(f"[StaticBaker] R2 not available, falling back to local storage for {post_id}")
-            return await _save_image_locally(post_id, desktop_bytes, mobile_bytes, shorts_bytes, ext, target_dirs=[])
+            base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            fallback_dirs = [
+                os.path.join(base_dir, "public", "images"),
+                os.path.join(os.path.dirname(base_dir), "news-macro", "public", "images"),
+            ]
+            return await _save_image_locally(post_id, desktop_bytes, mobile_bytes, shorts_bytes, "jpg", target_dirs=fallback_dirs)
 
     except Exception as e:
         logging.warning(f"[StaticBaker] Error extracting base64 image for {post_id}: {e}")
@@ -234,9 +246,9 @@ async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_
     if target_dirs is None:
         target_dirs = [
             os.path.join(base_dir, "public", "api"),
-            os.path.join(os.path.dirname(base_dir), "news-pluk", "public", "api"),
+            os.path.join(os.path.dirname(base_dir), "news-macro", "public", "api"),
         ]
-        mobile_app_api = os.path.join(os.path.dirname(base_dir), "news-pluk-application", "apps", "mobile", "public", "api")
+        mobile_app_api = os.path.join(os.path.dirname(base_dir), "news-macro-application", "apps", "mobile", "public", "api")
         if os.path.exists(mobile_app_api):
             target_dirs.append(mobile_app_api)
 
@@ -385,9 +397,9 @@ async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_
             raw_short_image = s.get("image", "")
             final_short_image = raw_short_image
 
-            # Process shorts images if base64
+            # Process shorts images if base64 (store in shorts/images/{short_id}.jpg)
             if str(raw_short_image).startswith("data:image/"):
-                final_short_image = await extract_and_upload_image(short_id, raw_short_image, r2_client, is_thumbnail=False)
+                final_short_image = await extract_and_upload_image(short_id, raw_short_image, r2_client, is_thumbnail=True)
                 if r2_client and r2_client.is_available:
                     turso.update_short_image(short_id, final_short_image)
 

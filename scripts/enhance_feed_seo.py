@@ -312,16 +312,12 @@ if __name__ == '__main__':
     else:
         # Resolve project structure
         base_dir = Path(__file__).parent.parent.parent
+        parent_dir = base_dir.parent
         target_dirs = [
-            base_dir / "news-macro" / "public" / "api",
+            parent_dir / "news-macro" / "public" / "api",
         ]
 
-        # Check for other possible destinations from static_baker.py
-        parent_dir = base_dir.parent
-        if (parent_dir / "news-pluk").exists():
-            target_dirs.append(parent_dir / "news-pluk" / "public" / "api")
-
-        mobile_app_api = parent_dir / "news-pluk-application" / "apps" / "mobile" / "public" / "api"
+        mobile_app_api = parent_dir / "news-macro-application" / "apps" / "mobile" / "public" / "api"
         if mobile_app_api.exists():
             target_dirs.append(mobile_app_api)
 

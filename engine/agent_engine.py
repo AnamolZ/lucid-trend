@@ -89,6 +89,8 @@ class AgentEngine:
 
         attempt_count = 0
         max_attempts = self.max_attempts  # Configurable retry ceiling
+        elapsed = "0.0s"
+        loop_start = time.monotonic()
 
         while attempt_count < max_attempts:
             attempt_count += 1
@@ -186,6 +188,7 @@ class AgentEngine:
                     logging.warning(f"[{self.agent_name}] Transient notice: {err_str[:120]} — attempt {attempt_count}/{max_attempts}. Retrying in 2s...")
                     await asyncio.sleep(2)
 
+        elapsed = f"{time.monotonic() - loop_start:.1f}s"
         logging.error(f"[{self.agent_name}] Max attempts ({max_attempts}) reached without completion after {elapsed}. Aborting slot.")
         return None
 

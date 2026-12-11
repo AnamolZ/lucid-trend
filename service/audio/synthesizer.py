@@ -95,7 +95,7 @@ async def synthesize_audio_async(
             public_url = await r2_client.upload_bytes(
                 audio_bytes,
                 f"audio/{filename}",
-                content_type="audio/m4a",
+                content_type="audio/mp4",
             )
             logging.info(f"[AudioSynthesizer] Successfully uploaded audio to R2: {public_url}")
 
@@ -115,7 +115,7 @@ async def synthesize_audio_async(
                 base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
                 output_dirs = [
                     os.path.join(base_dir, "public", "audio"),
-                    os.path.join(os.path.dirname(base_dir), "news-pluk", "public", "audio"),
+                    os.path.join(os.path.dirname(base_dir), "news-macro", "public", "audio"),
                 ]
 
             for d in output_dirs:
@@ -171,9 +171,9 @@ def synthesize_audio(post_id: str, title: str, content: str) -> str:
             loop = None
 
         if loop and loop.is_running():
-            import nest_asyncio
-            nest_asyncio.apply()
-            return loop.run_until_complete(synthesize_audio_async(post_id, title, content))
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                return ex.submit(asyncio.run, synthesize_audio_async(post_id, title, content)).result()
         else:
             return asyncio.run(synthesize_audio_async(post_id, title, content))
     except Exception as e:
