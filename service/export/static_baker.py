@@ -230,6 +230,57 @@ def prune_orphaned_assets(active_ids: set, target_dirs: list) -> int:
     return removed_total
 
 
+def _extract_slug_from_r2_key(key: str) -> str:
+    """Extracts the post or short ID from an R2 asset key."""
+    fname = key.rsplit("/", 1)[-1]
+    base = os.path.splitext(fname)[0]
+    if base.endswith("_shorts"):
+        return base[:-7]
+    if base.endswith("-ig"):
+        return base[:-3]
+    return base
+
+
+async def prune_r2_orphans(turso: TursoDBService, r2_client) -> int:
+    """Deletes orphaned image and audio objects from R2 whose posts/shorts no longer exist in TursoDB."""
+    if not (r2_client and r2_client.is_available):
+        return 0
+
+    active_post_ids = turso.fetch_all_ids("posts")
+    active_short_ids = turso.fetch_all_ids("shorts")
+    if not active_post_ids:
+        # Guard against empty DB query / transient failure wiping live CDN assets
+        return 0
+
+    protected_prefixes = ("avatar-", "logo", "favicon", "newsmacro-logo")
+    orphan_keys = []
+
+    for prefix in ("images/", "audio/"):
+        for key in await r2_client.list_objects(prefix=prefix):
+            fname = key.rsplit("/", 1)[-1]
+            if fname.startswith(protected_prefixes):
+                continue
+            if _extract_slug_from_r2_key(key) not in active_post_ids:
+                orphan_keys.append(key)
+
+    if active_short_ids:
+        for key in await r2_client.list_objects(prefix="shorts/images/"):
+            fname = key.rsplit("/", 1)[-1]
+            if fname.startswith(protected_prefixes):
+                continue
+            if _extract_slug_from_r2_key(key) not in active_short_ids:
+                orphan_keys.append(key)
+
+    if not orphan_keys:
+        return 0
+
+    result = await r2_client.delete_objects(orphan_keys)
+    deleted = result.get("deleted", 0)
+    if deleted:
+        logging.info(f"[StaticBaker] Pruned {deleted} orphaned media assets from R2.")
+    return deleted
+
+
 async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit: int = 56) -> dict:
     """Bakes Turso database dispatches into edge-static JSON payloads (56-item feed.json, posts/<id>.json up to 90d, search-index.json)."""
     turso = TursoDBService()
@@ -451,6 +502,12 @@ async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_
 
     active_ids = {str(item.get("id")) for item in raw_posts if item.get("id")}
     pruned_count = prune_orphaned_assets(active_ids, target_dirs)
+    r2_pruned_count = 0
+    if r2_client and r2_client.is_available:
+        try:
+            r2_pruned_count = await prune_r2_orphans(turso, r2_client)
+        except Exception as r2_prune_err:
+            logging.warning(f"[StaticBaker] R2 orphan sweep warning: {r2_prune_err}")
 
     # 4. Enhance SEO metadata for the newly baked payloads
     try:
@@ -466,4 +523,5 @@ async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_
         "total": len(raw_posts),
         "destinations": len(target_dirs),
         "pruned": pruned_count,
+        "r2_pruned": r2_pruned_count,
     }

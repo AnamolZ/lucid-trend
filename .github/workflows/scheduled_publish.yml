@@ -137,7 +137,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           API_SECRET_KEY: ${{ secrets.API_SECRET_KEY }}
-          RETENTION_DAYS: ${{ vars.RETENTION_DAYS || '90' }}
+          RETENTION_DAYS: ${{ vars.RETENTION_DAYS || '30' }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           NOTIFY_API_KEY: ${{ secrets.NOTIFY_API_KEY }}
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}

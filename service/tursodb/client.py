@@ -76,21 +76,68 @@ class TursoDBService:
     def execute(self, sql: str, args: list = None) -> dict:
         return self.execute_batch([{"sql": sql, "args": args or []}])
 
+    def _delete_r2_assets_sync(self, post_ids: list = None, short_ids: list = None):
+        """Delete R2 objects for removed posts/shorts cleanly from sync code."""
+        if not post_ids and not short_ids:
+            return
+        try:
+            import asyncio
+            import concurrent.futures
+            from service.storage.r2_client import get_r2_client, post_asset_keys, short_asset_keys
+
+            r2 = get_r2_client()
+            if not (r2 and r2.is_available):
+                return
+
+            keys_to_delete = []
+            for pid in (post_ids or []):
+                keys_to_delete.extend(post_asset_keys(str(pid)))
+            for sid in (short_ids or []):
+                keys_to_delete.extend(short_asset_keys(str(sid)))
+
+            if not keys_to_delete:
+                return
+
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+
+            if loop and loop.is_running():
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                    ex.submit(asyncio.run, r2.delete_objects(keys_to_delete)).result()
+            else:
+                asyncio.run(r2.delete_objects(keys_to_delete))
+        except Exception as r2_err:
+            logging.warning(f"[TursoDB] Non-fatal R2 cleanup warning: {r2_err}")
+
+    def fetch_all_ids(self, table: str = "posts") -> set:
+        """Returns the full set of active IDs in `posts` or `shorts`."""
+        if not self.http_url or table not in ("posts", "shorts"):
+            return set()
+        res = self.execute(f"SELECT id FROM {table};")
+        rows = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
+        return {
+            str(r[0].get("value") if isinstance(r[0], dict) else r[0])
+            for r in rows
+            if r and r[0]
+        }
+
     def delete_older_than_days(self, days: int = 90) -> int:
-        """Purges articles older than `days` based on published_at or created_at."""
+        """Purges articles and shorts older than `days` and deletes their R2 assets."""
         if not self.http_url:
             return 0
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         cutoff_space = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-        logging.info(f"[TursoDB] Purging posts older than {days} days (cutoff: {cutoff_iso})...")
+        logging.info(f"[TursoDB] Purging posts & shorts older than {days} days (cutoff: {cutoff_iso})...")
         try:
-            # Fetch IDs first so we can also clean up orphaned R2 assets
+            # 1. Purge expired posts
             id_res = self.execute(
                 "SELECT id FROM posts WHERE published_at < ? OR (published_at IS NULL AND created_at < ?);",
                 [cutoff_iso, cutoff_space],
             )
             expired_rows = id_res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
-            expired_ids = [
+            expired_post_ids = [
                 (r[0].get("value") if isinstance(r[0], dict) else r[0])
                 for r in expired_rows
                 if r and r[0]
@@ -101,26 +148,23 @@ class TursoDBService:
             affected = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("affected_row_count", 0)
             logging.info(f"[TursoDB] Purge executed: {affected} expired articles removed.")
 
-            if expired_ids:
-                try:
-                    import asyncio
-                    from service.storage.r2_client import get_r2_client
+            # 2. Purge expired shorts
+            expired_short_ids = []
+            try:
+                s_id_res = self.execute("SELECT id FROM shorts WHERE published_at < ?;", [cutoff_iso])
+                s_rows = s_id_res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
+                expired_short_ids = [
+                    (r[0].get("value") if isinstance(r[0], dict) else r[0])
+                    for r in s_rows
+                    if r and r[0]
+                ]
+                if expired_short_ids:
+                    self.execute("DELETE FROM shorts WHERE published_at < ?;", [cutoff_iso])
+                    logging.info(f"[TursoDB] Purge executed: {len(expired_short_ids)} expired shorts removed.")
+            except Exception as short_err:
+                logging.warning(f"[TursoDB] Shorts purge warning: {short_err}")
 
-                    r2 = get_r2_client()
-                    if r2 and r2.is_available:
-                        keys_to_delete = []
-                        for pid in expired_ids:
-                            keys_to_delete.extend([
-                                f"images/{pid}.jpg",
-                                f"images/{pid}.webp",
-                                f"images/{pid}_shorts.jpg",
-                                f"images/{pid}-ig.jpg",
-                                f"audio/{pid}.m4a",
-                            ])
-                        asyncio.run(r2.delete_objects(keys_to_delete))
-                except Exception as r2_err:
-                    logging.warning(f"[TursoDB] Non-fatal R2 cleanup warning during purge: {r2_err}")
-
+            self._delete_r2_assets_sync(post_ids=expired_post_ids, short_ids=expired_short_ids)
             return affected
         except Exception as e:
             logging.error(f"[TursoDB] Error purging old posts: {e}")
@@ -339,7 +383,8 @@ class TursoDBService:
             return 0
 
         res = self.execute_batch(statements)
-        logging.info(f"[TursoDB] Purged {len(statements)} duplicate posts from Turso.")
+        self._delete_r2_assets_sync(post_ids=[str(pid) for pid in duplicate_ids if pid])
+        logging.info(f"[TursoDB] Purged {len(statements)} duplicate posts from Turso and R2.")
         return len(statements)
 
     @staticmethod

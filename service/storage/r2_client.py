@@ -268,35 +268,32 @@ class R2Client:
             return False
 
     async def delete_objects(self, keys: list[str]) -> dict:
-        """Delete multiple objects from R2 in a single request.
-
-        Args:
-            keys: List of object keys to delete
-
-        Returns:
-            Dict with 'deleted' and 'errors' counts
-        """
+        """Delete multiple objects from R2 in batches of up to 1000 keys."""
         if not self.is_available:
             raise RuntimeError("R2 client not available. Check configuration.")
 
         if not keys:
             return {"deleted": 0, "errors": 0}
 
+        total_deleted = 0
+        total_errors = 0
         try:
             async with self._client() as client:
-                response = await client.delete_objects(
-                    Bucket=self._config.bucket_name,
-                    Delete={"Objects": [{"Key": k} for k in keys], "Quiet": True},
-                )
+                for i in range(0, len(keys), 1000):
+                    batch = keys[i : i + 1000]
+                    response = await client.delete_objects(
+                        Bucket=self._config.bucket_name,
+                        Delete={"Objects": [{"Key": k} for k in batch]},
+                    )
+                    total_deleted += len(response.get("Deleted", []))
+                    total_errors += len(response.get("Errors", []))
 
-            deleted = len(response.get("Deleted", []))
-            errors = len(response.get("Errors", []))
-            logger.info(f"[R2Client] Batch delete: {deleted} deleted, {errors} errors")
-            return {"deleted": deleted, "errors": errors}
+            logger.info(f"[R2Client] Batch delete: {total_deleted} deleted, {total_errors} errors")
+            return {"deleted": total_deleted, "errors": total_errors}
 
         except Exception as e:
             logger.error(f"[R2Client] Batch delete failed: {e}")
-            return {"deleted": 0, "errors": len(keys)}
+            return {"deleted": total_deleted, "errors": len(keys) - total_deleted}
 
     async def generate_presigned_url(
         self,
@@ -341,7 +338,7 @@ class R2Client:
         except Exception:
             return False
 
-    async def list_objects(self, prefix: str = "", max_keys: int = 1000) -> list[str]:
+    async def list_objects(self, prefix: str = "", max_keys: Optional[int] = None) -> list[str]:
         """List object keys with a given prefix."""
         if not self.is_available:
             return []
@@ -350,11 +347,10 @@ class R2Client:
         try:
             async with self._client() as client:
                 paginator = client.get_paginator("list_objects_v2")
-                async for page in paginator.paginate(
-                    Bucket=self._config.bucket_name,
-                    Prefix=prefix,
-                    PaginationConfig={"MaxItems": max_keys},
-                ):
+                paginate_kwargs = {"Bucket": self._config.bucket_name, "Prefix": prefix}
+                if max_keys is not None:
+                    paginate_kwargs["PaginationConfig"] = {"MaxItems": max_keys}
+                async for page in paginator.paginate(**paginate_kwargs):
                     for obj in page.get("Contents", []):
                         keys.append(obj["Key"])
         except Exception as e:
@@ -382,6 +378,26 @@ def audio_key(post_id: str, ext: str = "m4a") -> str:
 def shorts_image_key(short_id: str, ext: str = "jpg") -> str:
     """Generate R2 key for shorts image."""
     return f"shorts/images/{short_id}.{ext}"
+
+
+def post_asset_keys(post_id: str) -> list[str]:
+    """Return all R2 object keys associated with a post ID."""
+    return [
+        f"images/{post_id}.jpg",
+        f"images/{post_id}.webp",
+        f"images/{post_id}_shorts.jpg",
+        f"images/{post_id}-ig.jpg",
+        f"audio/{post_id}.m4a",
+    ]
+
+
+def short_asset_keys(short_id: str) -> list[str]:
+    """Return all R2 object keys associated with a short ID."""
+    return [
+        f"shorts/images/{short_id}.jpg",
+        f"shorts/images/{short_id}.webp",
+        f"shorts/images/{short_id}_shorts.jpg",
+    ]
 
 
 # Global singleton instance getter
