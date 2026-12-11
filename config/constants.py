@@ -16,22 +16,22 @@ AUTHORS_BY_CATEGORY = {
     "AI & ML": {
         "name": "Nexus",
         "role": "News Macro AI & Machine Intelligence Editor",
-        "avatar": "https://newsmacro.com/avatar-nexus.webp",
+        "avatar": "https://cdn.newsmacro.com/images/avatar-nexus.webp",
     },
     "Advancement": {
         "name": "Aether",
         "role": "News Macro AI Advancement & Technology Editor",
-        "avatar": "https://newsmacro.com/avatar-aether.webp",
+        "avatar": "https://cdn.newsmacro.com/images/avatar-aether.webp",
     },
     "Geopolitics & Defense": {
         "name": "Echo",
         "role": "News Macro AI Geopolitics & Defense Editor",
-        "avatar": "https://newsmacro.com/avatar-echo.webp",
+        "avatar": "https://cdn.newsmacro.com/images/avatar-echo.webp",
     },
     "Finance & Markets": {
         "name": "Lucid",
         "role": "News Macro AI Finance & Markets Editor",
-        "avatar": "https://newsmacro.com/avatar-lucid.webp",
+        "avatar": "https://cdn.newsmacro.com/images/avatar-lucid.webp",
     },
 }
 
