@@ -155,8 +155,11 @@ class CloudflareAccountCoordinator:
                 unique.append((acc_id, tok))
         return unique
 
-    def generate_image(self, prompt: str) -> str:
-        """Cycles through active Cloudflare accounts. If FLUX is throttled, also tries SDXL-Lightning before failing over."""
+    def generate_image(self, prompt: str) -> tuple[bytes, str] | None:
+        """Cycles through active Cloudflare accounts. If FLUX is throttled, also tries SDXL-Lightning before failing over.
+
+        Returns (image_bytes, content_type) tuple or None.
+        """
         accounts = self.get_accounts()
         if not accounts:
             return None
@@ -196,7 +199,7 @@ class CloudflareAccountCoordinator:
                 payload = json.dumps({"prompt": prompt, "steps": steps}).encode("utf-8")
 
                 try:
-                    logging.info(f"[Cloudflare Coordinator] Requesting {model_name} with Account #{acc_num} ({masked_acc})...")
+                    logging.info(f"[Cloudflare Coordinator] Requesting {model_name} with Account #{acc_num} ({masked_acc})....")
                     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
                     with urllib.request.urlopen(req, timeout=45) as resp:
                         content_type = resp.headers.get("Content-Type", "")
@@ -205,15 +208,15 @@ class CloudflareAccountCoordinator:
                             res_data = json.loads(data.decode("utf-8"))
                             image_b64 = res_data.get("result", {}).get("image")
                             if image_b64:
+                                img_bytes = base64.b64decode(image_b64)
                                 logging.info(f"[Cloudflare Coordinator] Successfully generated {model_name} via Account #{acc_num}.")
                                 self.account_index = idx
-                                return f"data:image/jpeg;base64,{image_b64}"
+                                return img_bytes, "image/jpeg"
                         elif "image" in content_type or len(data) > 1000:
-                            encoded = base64.b64encode(data).decode("utf-8")
                             mime = content_type if "image" in content_type else "image/jpeg"
                             logging.info(f"[Cloudflare Coordinator] Successfully generated {model_name} ({len(data)} bytes) via Account #{acc_num}.")
                             self.account_index = idx
-                            return f"data:{mime};base64,{encoded}"
+                            return data, mime
 
                     logging.warning(f"[Cloudflare Coordinator] Account #{acc_num} returned empty image data.")
                 except urllib.error.HTTPError as e:
@@ -232,13 +235,19 @@ class CloudflareAccountCoordinator:
 cf_coordinator = CloudflareAccountCoordinator()
 
 
-def generate_cloudflare_image(prompt: str) -> str:
-    """Generates an image via Cloudflare Workers AI Account Pool."""
+def generate_cloudflare_image(prompt: str) -> tuple[bytes, str] | None:
+    """Generates an image via Cloudflare Workers AI Account Pool.
+
+    Returns (image_bytes, content_type) tuple or None.
+    """
     return cf_coordinator.generate_image(prompt)
 
 
-def generate_pollinations_image(prompt: str) -> str:
-    """Generates a high-quality technical image via Pollinations.ai (infinite zero-auth online AI fallback)."""
+def generate_pollinations_image(prompt: str) -> tuple[bytes, str] | None:
+    """Generates a high-quality technical image via Pollinations.ai (infinite zero-auth online AI fallback).
+
+    Returns (image_bytes, content_type) tuple or None.
+    """
     clean_prompt = urllib.parse.quote(prompt.strip())
     pollen_key = os.getenv("POLLINATIONS_API_KEY") or os.getenv("POLLEN_API_KEY")
 
@@ -255,9 +264,9 @@ def generate_pollinations_image(prompt: str) -> str:
             with urllib.request.urlopen(req, timeout=40) as resp:
                 data = resp.read()
                 if len(data) > 1000:
-                    encoded = base64.b64encode(data).decode("utf-8")
+                    content_type = resp.headers.get("Content-Type", "image/jpeg")
                     logging.info(f"[Pollinations] Successfully generated online AI image ({len(data)} bytes).")
-                    return f"data:image/jpeg;base64,{encoded}"
+                    return data, content_type
 
             logging.warning("[Pollinations] Response contained invalid or empty image data.")
         except urllib.error.HTTPError as he:
@@ -283,12 +292,14 @@ def huggingface_image(
     category: list = None,
     max_rounds: int = 1,
     wait_seconds: int = 0
-) -> str:
+) -> tuple[bytes, str] | None:
     """Universal online image generation entry point with story grounding and Cloudflare AI pool.
 
     Cascade Priority:
     1. Cloudflare Workers AI Account Pool (Multi-account rotation with FLUX and SDXL-Lightning)
     2. Pollinations.ai FLUX (High-Res 16:9 Zero-Auth Infinite Online Fallback)
+
+    Returns (image_bytes, content_type) tuple or None.
     """
     if prompt is None and hf_token is not None:
         prompt = hf_token
@@ -305,7 +316,7 @@ def huggingface_image(
         return None
 
     # Tier 1: Cloudflare Workers AI Account Pool (Cycles through all accounts)
-    cf_img = cf_coordinator.generate_image(effective_prompt)
+    cf_img = generate_cloudflare_image(effective_prompt)
     if cf_img:
         return cf_img
 

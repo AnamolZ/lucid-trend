@@ -47,7 +47,7 @@ def generate_and_update_image_task(self, post_id: str, image_prompt: str = None,
     attempt_num = self.request.retries + 1
     logging.info(f"[ImageWorker] Initiated FLUX task for post '{post_id}' (attempt {attempt_num}/4)...")
 
-    image_url = huggingface_image(
+    result = huggingface_image(
         prompt=image_prompt,
         title=title,
         description=description,
@@ -55,14 +55,21 @@ def generate_and_update_image_task(self, post_id: str, image_prompt: str = None,
         wait_seconds=0
     )
 
-    if image_url:
+    if result:
+        image_bytes, content_type = result
+        # Convert to base64 data URI for Turso storage (static_baker will upload to R2)
+        import base64
+        b64_data = base64.b64encode(image_bytes).decode()
+        data_uri = f"data:{content_type};base64,{b64_data}"
+
         # Update Turso DB (Single Master DB)
         try:
             turso_service = TursoDBService()
-            turso_service.update_post_image(post_id, image_url)
+            turso_service.update_post_image(post_id, data_uri)
             logging.info(f"[ImageWorker] Successfully updated Turso DB post '{post_id}' with FLUX image.")
             # Trigger static edge re-bake with the new visual
-            bake_static_payloads()
+            import asyncio
+            asyncio.run(bake_static_payloads())
         except Exception as turso_err:
             logging.error(f"[ImageWorker] Turso update error for '{post_id}': {turso_err}")
 
@@ -88,7 +95,7 @@ def generate_image_task(item: dict) -> dict:
     image_url = None
     if generation_prompt or title:
         try:
-            image_url = huggingface_image(
+            result = huggingface_image(
                 prompt=generation_prompt,
                 title=title,
                 description=description,
@@ -96,6 +103,11 @@ def generate_image_task(item: dict) -> dict:
                 max_rounds=1,
                 wait_seconds=0,
             )
+            if result:
+                image_bytes, content_type = result
+                import base64
+                b64_data = base64.b64encode(image_bytes).decode()
+                image_url = f"data:{content_type};base64,{b64_data}"
         except Exception as e:
             logging.warning(f"[Tasks] Image generation error: {e}")
 

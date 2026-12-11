@@ -179,6 +179,14 @@ class TursoDBService:
         self.execute(sql, [audio_url, post_id])
         logging.info(f"[TursoDB] Updated audio_url for post '{post_id}'.")
 
+    def update_short_image(self, short_id: str, image_url: str):
+        """Updates the image for a short."""
+        if not self.http_url:
+            return
+        sql = "UPDATE shorts SET image = ? WHERE id = ?;"
+        self.execute(sql, [image_url, short_id])
+        logging.info(f"[TursoDB] Updated image for short '{short_id}'.")
+
     def fetch_all_posts(self) -> list:
         """Retrieves lightweight article metadata (id, title, description) for duplicate detection."""
         if not self.http_url:

@@ -84,14 +84,13 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Mount public directory to serve edge payloads and media
+# Mount public directory to serve edge payloads (JSON only - images/audio now served from R2 CDN)
 _base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _public_dir = os.path.join(_base_dir, "public")
 if os.path.exists(_public_dir):
     app.mount("/api", StaticFiles(directory=os.path.join(_public_dir, "api")), name="api_static")
-    app.mount("/images", StaticFiles(directory=os.path.join(_public_dir, "images")), name="images_static")
-    if os.path.exists(os.path.join(_public_dir, "audio")):
-        app.mount("/audio", StaticFiles(directory=os.path.join(_public_dir, "audio")), name="audio_static")
+    # NOTE: /images and /audio are now served directly from Cloudflare R2 CDN URLs
+    # Static file mounts removed - JSON payloads contain absolute R2 URLs like https://pub-xxx.r2.dev/images/xxx.jpg
 
 ensure_temp_dir()
 
@@ -170,7 +169,7 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
     logging.info(f"  -> \"{prompt or req.title}\"")
     logging.info("=" * 65)
 
-    data_uri = await asyncio.to_thread(
+    result = await asyncio.to_thread(
         huggingface_image,
         prompt=prompt,
         title=req.title,
@@ -178,23 +177,27 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
         wait_seconds=0
     )
 
-    if not data_uri:
+    if not result:
         raise HTTPException(
             status_code=500,
             detail="Failed to generate image across all providers (Cloudflare/Pollinations/HF)."
         )
 
-    filename = f"flux_{int(time.time())}_{uuid.uuid4().hex[:6]}.png"
+    image_bytes, content_type = result
+    ext = "png" if content_type == "image/png" else "jpg"
+    filename = f"flux_{int(time.time())}_{uuid.uuid4().hex[:6]}.{ext}"
     temp_file_path = os.path.join(TEMP_DIR, filename)
-
-    base64_data = data_uri.split(",", 1)[1] if "," in data_uri else data_uri
-    image_bytes = base64.b64decode(base64_data)
 
     await asyncio.to_thread(
         lambda: open(temp_file_path, "wb").write(image_bytes)
     )
 
     logging.info(f"[API ImageGeneration] Saved temporary image to '{temp_file_path}' ({len(image_bytes):,} bytes).")
+
+    # Convert to base64 data URI for response compatibility
+    import base64
+    b64_data = base64.b64encode(image_bytes).decode()
+    data_uri = f"data:{content_type};base64,{b64_data}"
 
     return {
         "success": True,

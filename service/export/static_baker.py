@@ -1,11 +1,16 @@
 """Static Edge Payload Baker for pre-rendering immutable CDN JSON dispatches and flat assets."""
 
 import os
+import sys
 import json
 import base64
 import logging
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 from service.tursodb.client import TursoDBService
 from config.constants import AUTHORS_BY_CATEGORY, get_author_for_category, DEVELOPER_AUTHOR
+from service.storage.r2_client import get_r2_client, image_key, thumbnail_key, audio_key, shorts_image_key
 
 def calculate_reading_time(content: str) -> str:
     """Estimate reading time in minutes from word count."""
@@ -14,8 +19,16 @@ def calculate_reading_time(content: str) -> str:
     return f"{minutes} min read"
 
 
-def extract_and_save_image(post_id: str, image_data: str, target_dirs: list) -> str:
-    """Extracts heavy base64 data URIs into static /images/{post_id}.jpg and .webp CDN files to keep payloads ultra-light."""
+async def extract_and_upload_image(
+    post_id: str,
+    image_data: str,
+    r2_client,
+    is_thumbnail: bool = False,
+) -> str:
+    """Extracts heavy base64 data URIs, processes variants, and uploads to R2.
+
+    Returns R2 public CDN URL.
+    """
     if not image_data:
         return ""
     if not str(image_data).startswith("data:image/"):
@@ -29,56 +42,126 @@ def extract_and_save_image(post_id: str, image_data: str, target_dirs: list) -> 
         elif "webp" in header:
             ext = "webp"
 
-        filename = f"{post_id}.{ext}"
-        webp_filename = f"{post_id}.webp"
+        # Check R2 availability and existence before processing
+        if r2_client and r2_client.is_available:
+            key = thumbnail_key(post_id, ext) if is_thumbnail else image_key(post_id, ext)
+            if await r2_client.object_exists(key):
+                public_url = r2_client.config.public_url + "/" + key
+                logging.info(f"[StaticBaker] Image already exists in R2 for {post_id}: {public_url}")
+                return public_url
+
         img_bytes = base64.b64decode(encoded)
 
         from PIL import Image
         import io
 
-        for dest in target_dirs:
-            # Resolve public/images directory alongside public/api
-            if dest.endswith("api") or dest.endswith("api" + os.sep):
-                img_dir = os.path.abspath(os.path.join(dest, "..", "images"))
-            else:
-                img_dir = os.path.abspath(os.path.join(dest, "images"))
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            if im.mode in ('RGBA', 'P'):
+                im = im.convert('RGB')
 
-            os.makedirs(img_dir, exist_ok=True)
-            img_path = os.path.join(img_dir, filename)
-            webp_path = os.path.join(img_dir, webp_filename)
+            # 1. Generate Mobile Feed WebP stream (max-width 720, quality 78, method 6)
+            im_mobile = im
+            if im.width > 720:
+                m_height = int(im.height * (720 / im.width))
+                im_mobile = im.resize((720, m_height), Image.Resampling.LANCZOS)
 
-            try:
-                with Image.open(io.BytesIO(img_bytes)) as im:
-                    if im.mode in ('RGBA', 'P'):
-                        im = im.convert('RGB')
+            mobile_buffer = io.BytesIO()
+            im_mobile.save(mobile_buffer, 'WEBP', quality=78, method=6)
+            mobile_bytes = mobile_buffer.getvalue()
 
-                    # 1. Generate Mobile Feed WebP stream (max-width 720, quality 78, method 6)
-                    im_mobile = im
-                    if im.width > 720:
-                        m_height = int(im.height * (720 / im.width))
-                        im_mobile = im.resize((720, m_height), Image.Resampling.LANCZOS)
-                    im_mobile.save(webp_path, 'WEBP', quality=78, method=6)
+            # 2. Generate High-Quality Master JPEG for Desktop & Articles (max-width 1200, quality 88, optimize=True)
+            im_desktop = im
+            if im.width > 1200:
+                d_height = int(im.height * (1200 / im.width))
+                im_desktop = im.resize((1200, d_height), Image.Resampling.LANCZOS)
 
-                    # 2. Generate High-Quality Master JPEG for Desktop & Articles (max-width 1200, quality 88, optimize=True)
-                    im_desktop = im
-                    if im.width > 1200:
-                        d_height = int(im.height * (1200 / im.width))
-                        im_desktop = im.resize((1200, d_height), Image.Resampling.LANCZOS)
-                    im_desktop.save(img_path, 'JPEG', quality=88, optimize=True)
+            desktop_buffer = io.BytesIO()
+            im_desktop.save(desktop_buffer, 'JPEG', quality=88, optimize=True)
+            desktop_bytes = desktop_buffer.getvalue()
 
-                    # 3. Generate High-Definition Crisp Master for Shorts (_shorts.jpg, quality 92)
-                    shorts_filename = f"{post_id}_shorts.jpg"
-                    shorts_path = os.path.join(img_dir, shorts_filename)
-                    im_desktop.save(shorts_path, 'JPEG', quality=92, optimize=True)
-            except Exception as enc_err:
-                logging.warning(f"[StaticBaker] PIL encoding error for {post_id}: {enc_err}, writing raw bytes.")
-                with open(img_path, "wb") as f:
-                    f.write(img_bytes)
+            # 3. Generate High-Definition Crisp Master for Shorts (_shorts.jpg, quality 92)
+            shorts_buffer = io.BytesIO()
+            im_desktop.save(shorts_buffer, 'JPEG', quality=92, optimize=True)
+            shorts_bytes = shorts_buffer.getvalue()
 
-        return f"/images/{filename}"
+        # Upload to R2 if available
+        if r2_client and r2_client.is_available:
+            key = thumbnail_key(post_id, ext) if is_thumbnail else image_key(post_id, ext)
+
+            # Upload desktop version as primary (used for both image and thumbnail)
+            public_url = await r2_client.upload_bytes(
+                desktop_bytes,
+                key,
+                content_type=f"image/{ext}" if ext != "jpg" else "image/jpeg",
+            )
+
+            # Also upload mobile WebP variant
+            webp_key = key.rsplit(".", 1)[0] + ".webp"
+            await r2_client.upload_bytes(
+                mobile_bytes,
+                webp_key,
+                content_type="image/webp",
+            )
+
+            # Upload shorts variant
+            shorts_key = key.rsplit(".", 1)[0] + "_shorts.jpg"
+            await r2_client.upload_bytes(
+                shorts_bytes,
+                shorts_key,
+                content_type="image/jpeg",
+            )
+
+            logging.info(f"[StaticBaker] Uploaded image variants to R2 for {post_id}: {public_url}")
+            return public_url
+        else:
+            # Fallback to local file storage
+            logging.warning(f"[StaticBaker] R2 not available, falling back to local storage for {post_id}")
+            return await _save_image_locally(post_id, desktop_bytes, mobile_bytes, shorts_bytes, ext, target_dirs=[])
+
     except Exception as e:
         logging.warning(f"[StaticBaker] Error extracting base64 image for {post_id}: {e}")
         return image_data
+
+
+async def _save_image_locally(
+    post_id: str,
+    desktop_bytes: bytes,
+    mobile_bytes: bytes,
+    shorts_bytes: bytes,
+    ext: str,
+    target_dirs: list,
+) -> str:
+    """Fallback: Save image variants to local filesystem."""
+    from PIL import Image
+    import io
+
+    filename = f"{post_id}.{ext}"
+    webp_filename = f"{post_id}.webp"
+    shorts_filename = f"{post_id}_shorts.jpg"
+
+    for dest in target_dirs:
+        if dest.endswith("api") or dest.endswith("api" + os.sep):
+            img_dir = os.path.abspath(os.path.join(dest, "..", "images"))
+        else:
+            img_dir = os.path.abspath(os.path.join(dest, "images"))
+
+        os.makedirs(img_dir, exist_ok=True)
+
+        img_path = os.path.join(img_dir, filename)
+        webp_path = os.path.join(img_dir, webp_filename)
+        shorts_path = os.path.join(img_dir, shorts_filename)
+
+        try:
+            with open(img_path, "wb") as f:
+                f.write(desktop_bytes)
+            with open(webp_path, "wb") as f:
+                f.write(mobile_bytes)
+            with open(shorts_path, "wb") as f:
+                f.write(shorts_bytes)
+        except Exception as enc_err:
+            logging.warning(f"[StaticBaker] Local save error for {post_id}: {enc_err}")
+
+    return f"/images/{filename}"
 
 
 def prune_orphaned_assets(active_ids: set, target_dirs: list) -> int:
@@ -135,7 +218,7 @@ def prune_orphaned_assets(active_ids: set, target_dirs: list) -> int:
     return removed_total
 
 
-def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit: int = 56) -> dict:
+async def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit: int = 56) -> dict:
     """Bakes Turso database dispatches into edge-static JSON payloads (56-item feed.json, posts/<id>.json up to 90d, search-index.json)."""
     turso = TursoDBService()
     raw_posts = turso.fetch_recent_posts_for_export(limit=limit)
@@ -143,6 +226,9 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
     if not raw_posts:
         logging.warning("[StaticBaker] No posts returned from Turso to bake.")
         return {"total": 0, "written": 0}
+
+    # Initialize R2 client
+    r2_client = get_r2_client()
 
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if target_dirs is None:
@@ -160,6 +246,7 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
 
     formatted_feed_posts = []
     search_index = []
+    updates_needed = []
 
     for idx, item in enumerate(raw_posts):
         post_id = str(item.get("id"))
@@ -184,12 +271,20 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
                 author = cat_author
         else:
             author = cat_author
-        audio_url = item.get("audio_url") or f"/audio/{post_id}.m4a"
+        audio_url = item.get("audio_url") or ""
+        if r2_client and r2_client.is_available and audio_url and audio_url.startswith("/audio/"):
+            audio_url = f"{r2_client.config.public_url}{audio_url}"
 
-        # Transform heavy base64 images into flat edge assets
+        # Transform heavy base64 images into flat edge assets (upload to R2)
         raw_image = item.get("image", "")
-        static_image = extract_and_save_image(post_id, raw_image, target_dirs)
-        static_thumb = extract_and_save_image(post_id, item.get("thumbnail") or raw_image, target_dirs)
+        raw_thumbnail = item.get("thumbnail") or raw_image
+        static_image = await extract_and_upload_image(post_id, raw_image, r2_client, is_thumbnail=False)
+        static_thumb = static_image if (raw_thumbnail == raw_image or not item.get("thumbnail")) else await extract_and_upload_image(post_id, raw_thumbnail, r2_client, is_thumbnail=True)
+
+        # If we successfully migrated from base64 to R2, track for DB update
+        if r2_client and r2_client.is_available:
+            if (raw_image and raw_image.startswith("data:image/")) or (item.get("thumbnail") and item.get("thumbnail").startswith("data:image/")):
+                updates_needed.append((post_id, static_image, static_thumb))
 
         read_time = calculate_reading_time(content)
 
@@ -266,6 +361,12 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
             except Exception as e:
                 logging.warning(f"[StaticBaker] Error writing single post JSON to {dest}: {e}")
 
+    # Apply post image updates to DB if needed
+    if updates_needed:
+        logging.info(f"[StaticBaker] Finalizing migration for {len(updates_needed)} posts with R2 URLs...")
+        for pid, img, thumb in updates_needed:
+            turso.update_post_image(pid, img)
+
     app_feed_posts = formatted_feed_posts[:feed_limit]
     feed_payload = {
         "status": "success",
@@ -280,11 +381,21 @@ def bake_static_payloads(target_dirs: list = None, limit: int = 750, feed_limit:
     shorts_cards = []
     if db_shorts:
         for s in db_shorts:
+            short_id = s["id"]
+            raw_short_image = s.get("image", "")
+            final_short_image = raw_short_image
+
+            # Process shorts images if base64
+            if str(raw_short_image).startswith("data:image/"):
+                final_short_image = await extract_and_upload_image(short_id, raw_short_image, r2_client, is_thumbnail=False)
+                if r2_client and r2_client.is_available:
+                    turso.update_short_image(short_id, final_short_image)
+
             shorts_cards.append({
-                "id": s["id"],
+                "id": short_id,
                 "title": s["title"],
                 "category": s.get("category", ["Shorts"]),
-                "image": s.get("image", ""),
+                "image": final_short_image,
                 "facts": s.get("facts", []),
                 "news_items": s.get("news_items", []),
                 "published_at": s.get("published_at", ""),

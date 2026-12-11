@@ -5,6 +5,7 @@ import re
 import asyncio
 import logging
 from service.tursodb.client import TursoDBService
+from service.storage.r2_client import get_r2_client
 
 DEFAULT_VOICE = "en-US-AvaNeural"
 FALLBACK_VOICE = "en-US-EmmaNeural"
@@ -66,55 +67,82 @@ async def synthesize_audio_async(
     output_dirs: list = None,
     voice: str = DEFAULT_VOICE
 ) -> str:
-    """Asynchronously synthesizes an article's narrative into an .m4a audio file."""
+    """Asynchronously synthesizes an article's narrative into an .m4a audio file and uploads to R2."""
     import edge_tts
+    import io
 
     if not post_id:
         return ""
 
-    if output_dirs is None:
-        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        output_dirs = [
-            os.path.join(base_dir, "public", "audio"),
-            os.path.join(os.path.dirname(base_dir), "news-pluk", "public", "audio"),
-        ]
-
-    for d in output_dirs:
-        os.makedirs(d, exist_ok=True)
+    # Initialize R2 client
+    r2_client = get_r2_client()
 
     narrative_text = clean_markdown_for_speech(title, content)
     filename = f"{post_id}.m4a"
-    tmp_filename = f"{post_id}.tmp.m4a"
-    primary_path = os.path.join(output_dirs[0], filename)
-    tmp_primary_path = os.path.join(output_dirs[0], tmp_filename)
 
     try:
         logging.info(f"[AudioSynthesizer] Synthesizing narration for '{post_id}' using {voice}...")
         comm = edge_tts.Communicate(narrative_text, voice)
-        await comm.save(tmp_primary_path)
 
-        # Atomic rename to avoid file lock collisions during active reads
-        if os.path.exists(tmp_primary_path):
+        # Collect audio bytes from stream
+        audio_bytes = b""
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                audio_bytes += chunk["data"]
+
+        # Upload to R2 if available
+        if r2_client and r2_client.is_available:
+            public_url = await r2_client.upload_bytes(
+                audio_bytes,
+                f"audio/{filename}",
+                content_type="audio/m4a",
+            )
+            logging.info(f"[AudioSynthesizer] Successfully uploaded audio to R2: {public_url}")
+
+            # Update Turso DB record with R2 URL
+            try:
+                turso = TursoDBService()
+                turso.update_post_audio(post_id, public_url)
+            except Exception as db_err:
+                logging.error(f"[AudioSynthesizer] Failed updating Turso audio_url for '{post_id}': {db_err}")
+
+            return public_url
+        else:
+            # Fallback to local file storage
+            logging.warning(f"[AudioSynthesizer] R2 not available, falling back to local storage for {post_id}")
+
+            if output_dirs is None:
+                base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+                output_dirs = [
+                    os.path.join(base_dir, "public", "audio"),
+                    os.path.join(os.path.dirname(base_dir), "news-pluk", "public", "audio"),
+                ]
+
+            for d in output_dirs:
+                os.makedirs(d, exist_ok=True)
+
+            tmp_filename = f"{post_id}.tmp.m4a"
+            primary_path = os.path.join(output_dirs[0], filename)
+            tmp_primary_path = os.path.join(output_dirs[0], tmp_filename)
+
+            # Atomic write
+            with open(tmp_primary_path, "wb") as f:
+                f.write(audio_bytes)
             os.replace(tmp_primary_path, primary_path)
 
-        # Mirror file to secondary destinations (e.g. news-pluk/public/audio)
-        if os.path.exists(primary_path):
-            file_bytes = None
-            with open(primary_path, "rb") as f:
-                file_bytes = f.read()
-
+            # Mirror file to secondary destinations
             for dest_dir in output_dirs[1:]:
                 try:
                     dest_path = os.path.join(dest_dir, filename)
                     tmp_dest_path = os.path.join(dest_dir, tmp_filename)
                     with open(tmp_dest_path, "wb") as f:
-                        f.write(file_bytes)
+                        f.write(audio_bytes)
                     os.replace(tmp_dest_path, dest_path)
                 except Exception as mirror_err:
                     logging.warning(f"[AudioSynthesizer] Failed mirroring audio to {dest_dir}: {mirror_err}")
 
             audio_url = f"/audio/{filename}"
-            logging.info(f"[AudioSynthesizer] Successfully synthesized {len(file_bytes)} bytes audio: {audio_url}")
+            logging.info(f"[AudioSynthesizer] Successfully synthesized {len(audio_bytes)} bytes audio: {audio_url}")
 
             # Update Turso DB record
             try:
