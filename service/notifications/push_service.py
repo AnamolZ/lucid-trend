@@ -106,7 +106,7 @@ def _send_push_via_api_webhook(title: str, post_id: str = None, extra_data: dict
         "id": str(post_id or ""),
         "postId": str(post_id or ""),
         "post_id": str(post_id or ""),
-        "title": (title or "Breaking Technology Dispatch")[:120],
+        "title": (title or "Breaking News")[:120],
         "category": "News"
     }
     if extra_data and isinstance(extra_data, dict):
@@ -173,8 +173,8 @@ def send_push_notification(title: str, body: str = "", post_id: str = None, topi
             message = messaging.Message(
                 topic=target_topic,
                 notification=messaging.Notification(
-                    title="News Macro | New Dispatch Published",
-                    body=(title or body or "New technical dispatch published.")[:120]
+                    title="News Macro | New Article Published",
+                    body=(title or body or "New news article published.")[:120]
                 ),
                 data=fcm_data,
                 android=messaging.AndroidConfig(
@@ -215,7 +215,7 @@ def send_article_push(article: dict) -> bool:
         return False
 
     post_id = article.get("id") or str(article.get("_id", ""))
-    title = str(article.get("title", "Breaking Technology Dispatch"))[:120]
+    title = str(article.get("title", "Breaking News"))[:120]
     raw_desc = str(article.get("description", "") or article.get("excerpt", ""))
     clean_desc = re.sub(r'<[^>]+>', '', raw_desc).strip()
     clean_desc = " ".join(clean_desc.split())

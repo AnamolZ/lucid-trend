@@ -11,7 +11,7 @@ DEFAULT_VOICE = "en-US-AvaNeural"
 FALLBACK_VOICE = "en-US-EmmaNeural"
 
 def clean_markdown_for_speech(title: str, markdown_content: str) -> str:
-    """Transforms raw Markdown dispatch text into natural spoken narration prose."""
+    """Transforms raw Markdown article text into natural spoken narration prose."""
     if not markdown_content:
         return title or ""
 
@@ -55,7 +55,7 @@ def clean_markdown_for_speech(title: str, markdown_content: str) -> str:
     # Cap narrative length if exceptionally verbose (keeps audio crisp and under 10 minutes)
     words = full_narrative.split()
     if len(words) > 1600:
-        full_narrative = " ".join(words[:1600]) + " ... Full dispatch text continues on News Macro."
+        full_narrative = " ".join(words[:1600]) + " ... Full article continues on News Macro."
 
     return full_narrative
 
@@ -89,6 +89,9 @@ async def synthesize_audio_async(
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
                 audio_bytes += chunk["data"]
+
+        if not audio_bytes:
+            raise ValueError(f"Edge TTS returned empty audio stream for '{post_id}' using {voice}")
 
         # Upload to R2 if available
         if r2_client and r2_client.is_available:

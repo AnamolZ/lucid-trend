@@ -94,7 +94,7 @@ class RootAgentPipeline:
             "EDITORIAL DIRECTIVE: Select the SINGLE MOST SIGNIFICANT, verified breaking development in '" + pillar_title + "' from the past 24 hours. "
             "STRICT SOURCE GROUNDING: Every claim, statistic, and financial development must be supported by the provided dossier. If the dossier provides insufficient detail for a high-integrity analysis, prioritize a different, better-grounded topic from the list. "
             f"ANTI-CLICHÉ: Strictly forbid generic fillers ({cliche_list}). Use concrete, plain-spoken technical terminology. "
-            "Synthesize exactly ONE publication-ready technical dispatch strictly matching the required JSON schema."
+            "Synthesize exactly ONE publication-ready news article strictly matching the required JSON schema."
         )
 
         return "\n\n".join(parts)

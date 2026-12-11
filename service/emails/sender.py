@@ -43,7 +43,7 @@ def send_bulk_emails(email_entries_or_addresses: list, subject_or_server=None, b
         user = smtp_user or body_or_user or os.getenv("SMTP_USER")
         password = smtp_password or os.getenv("SMTP_PASSWORD")
     else:
-        subject = subject_or_server or "News Macro Technical Dispatch"
+        subject = subject_or_server or "News Macro Daily Briefing"
         html = body_or_user or ""
         entries = [(addr, subject, html) for addr in email_entries_or_addresses]
         server_host = smtp_server or os.getenv("SMTP_SERVER")

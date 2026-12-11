@@ -107,73 +107,78 @@ def get_topic_fallback_image(title: str = "", description: str = "", category: l
 
 
 def _dispatch_visual_and_audio_task(post_id: str, prompt: str, title: str, description: str = None, category: list = None, content: str = None):
-    """Executes image synthesis and neural audio generation in background with serialized rate-limit pacing."""
+    """Executes image synthesis and neural audio generation concurrently with serialized rate-limit pacing."""
     from service.image_helper.get_image import huggingface_image
     from service.storage.r2_client import get_r2_client
     import base64
     logging.info(f"[Worker] Background image & audio generation started for '{post_id}'...")
-    try:
-        # 1. Synthesize visual asset under lock to prevent concurrent rate-limit collisions
-        with _image_synthesis_lock:
-            image_result = huggingface_image(
-                prompt=prompt,
-                title=title,
-                description=description,
-                category=category,
-                max_rounds=1,
-                wait_seconds=0
-            )
-        if image_result:
-            img_bytes, content_type = image_result
-            # Upload to R2
-            r2_client = get_r2_client()
-            if r2_client and r2_client.is_available:
-                import asyncio
-                async def upload_image():
-                    # Convert to base64 for static_baker processing
+
+    def _run_visual():
+        try:
+            with _image_synthesis_lock:
+                image_result = huggingface_image(
+                    prompt=prompt,
+                    title=title,
+                    description=description,
+                    category=category,
+                    max_rounds=1,
+                    wait_seconds=0
+                )
+            if image_result:
+                img_bytes, content_type = image_result
+                r2_client = get_r2_client()
+                if r2_client and r2_client.is_available:
+                    import asyncio
+                    async def upload_image():
+                        b64_data = base64.b64encode(img_bytes).decode('utf-8')
+                        data_uri = f"data:{content_type};base64,{b64_data}"
+                        return await extract_and_upload_image(post_id, data_uri, r2_client, is_thumbnail=False)
+
+                    loop = asyncio.new_event_loop()
+                    try:
+                        static_image_url = loop.run_until_complete(upload_image())
+                    finally:
+                        loop.close()
+
+                    if static_image_url:
+                        turso = TursoDBService()
+                        turso.update_post_image(post_id, static_image_url)
+                        logging.info(f"[Worker] Updated image for '{post_id}' in Turso DB: {static_image_url}")
+                else:
                     b64_data = base64.b64encode(img_bytes).decode('utf-8')
                     data_uri = f"data:{content_type};base64,{b64_data}"
-                    return await extract_and_upload_image(post_id, data_uri, r2_client, is_thumbnail=False)
-
-                loop = asyncio.new_event_loop()
-                try:
-                    static_image_url = loop.run_until_complete(upload_image())
-                finally:
-                    loop.close()
-
-                if static_image_url:
                     turso = TursoDBService()
-                    turso.update_post_image(post_id, static_image_url)
-                    logging.info(f"[Worker] Updated image for '{post_id}' in Turso DB: {static_image_url}")
-            else:
-                # Fallback: save base64 to DB (will be processed by static_baker later)
-                b64_data = base64.b64encode(img_bytes).decode('utf-8')
-                data_uri = f"data:{content_type};base64,{b64_data}"
-                turso = TursoDBService()
-                turso.update_post_image(post_id, data_uri)
-                logging.info(f"[Worker] Updated image for '{post_id}' in Turso DB (base64 fallback).")
-    except Exception as img_err:
-        logging.warning(f"[Worker] Background visual generation error for '{post_id}': {img_err}")
+                    turso.update_post_image(post_id, data_uri)
+                    logging.info(f"[Worker] Updated image for '{post_id}' in Turso DB (base64 fallback).")
+        except Exception as img_err:
+            logging.warning(f"[Worker] Background visual generation error for '{post_id}': {img_err}")
 
-    try:
-        # 2. Synthesize audio narrative
-        if content:
-            audio_url = synthesize_audio(post_id, title, content)
-            if audio_url:
-                logging.info(f"[Worker] Synthesized audio for '{post_id}': {audio_url}")
-    except Exception as audio_err:
-        logging.warning(f"[Worker] Background audio synthesis error for '{post_id}': {audio_err}")
-
-    # 3. Re-bake static JSON payloads with newly synthesized image & audio
-    try:
-        import asyncio
-        loop = asyncio.new_event_loop()
+    def _run_audio():
         try:
-            loop.run_until_complete(bake_static_payloads())
-        finally:
-            loop.close()
-    except Exception as bake_err:
-        logging.warning(f"[Worker] Post-generation static bake error: {bake_err}")
+            if content:
+                audio_url = synthesize_audio(post_id, title, content)
+                if audio_url:
+                    logging.info(f"[Worker] Synthesized audio for '{post_id}': {audio_url}")
+        except Exception as audio_err:
+            logging.warning(f"[Worker] Background audio synthesis error for '{post_id}': {audio_err}")
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="AssetWorker") as pool:
+        vis_fut = pool.submit(_run_visual)
+        aud_fut = pool.submit(_run_audio)
+        vis_fut.result()
+        aud_fut.result()
+
+    # Re-bake static JSON payloads for standalone/daemon runs (CI runs dedicated bake step right after)
+    if not os.getenv("GITHUB_ACTIONS"):
+        try:
+            import asyncio
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(bake_static_payloads())
+            finally:
+                loop.close()
+        except Exception as bake_err:
+            logging.warning(f"[Worker] Post-generation static bake error: {bake_err}")
 
 
 def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
@@ -270,7 +275,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
         logging.info(f"[InsertPosts] Awaiting completion of {len(futures)} asset generation tasks...")
         for f in futures:
             try:
-                f.result(timeout=90)
+                f.result(timeout=180)
             except Exception as e:
                 logging.warning(f"[InsertPosts] Asset generation error: {e}")
 
