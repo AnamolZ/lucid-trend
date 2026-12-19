@@ -193,7 +193,7 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
     if not result:
         raise HTTPException(
             status_code=500,
-            detail="Failed to generate image across all providers (Cloudflare/Pollinations/HF)."
+            detail="Failed to retrieve or generate image (Real Photo / Cloudflare AI)."
         )
 
     image_bytes, content_type = result

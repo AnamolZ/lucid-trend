@@ -1,19 +1,16 @@
 """Unified high-precision image pipeline:
 1. Verified Real Photography (Wikipedia PageImages + Unsplash + Openverse with Gemini Vision context gate)
 2. Photorealistic AI Backup (Cloudflare Workers AI FLUX / SDXL-Lightning)
-3. Photorealistic AI Online Fallback (Pollinations.ai FLUX)
+3. Default Fallback (returns None so callers retain the default topic image)
 """
 
-import io
 import os
 import re
 import time
 import json
-import random
 import base64
 import logging
 import urllib.request
-import urllib.parse
 import urllib.error
 from dotenv import load_dotenv
 from config.constants import ANTI_CLICHE_WORDS
@@ -241,47 +238,6 @@ def generate_cloudflare_image(prompt: str) -> tuple[bytes, str] | None:
     return cf_coordinator.generate_image(prompt)
 
 
-def generate_pollinations_image(prompt: str) -> tuple[bytes, str] | None:
-    """Generates a high-quality technical image via Pollinations.ai (infinite zero-auth online AI fallback).
-
-    Returns (image_bytes, content_type) tuple or None.
-    """
-    clean_prompt = urllib.parse.quote(prompt.strip())
-    pollen_key = os.getenv("POLLINATIONS_API_KEY") or os.getenv("POLLEN_API_KEY")
-
-    seed = random.randint(1, 9999999)
-    url = f"https://image.pollinations.ai/prompt/{clean_prompt}?width=1024&height=1024&model=flux&enhance=true&nologo=true&seed={seed}"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    if pollen_key:
-        headers["Authorization"] = f"Bearer {pollen_key.strip()}"
-
-    for attempt in range(1, 4):
-        try:
-            logging.info(f"[Pollinations] Dispatching online AI generation (Attempt #{attempt})...")
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=40) as resp:
-                data = resp.read()
-                if len(data) > 1000:
-                    content_type = resp.headers.get("Content-Type", "image/jpeg")
-                    logging.info(f"[Pollinations] Successfully generated online AI image ({len(data)} bytes).")
-                    return data, content_type
-
-            logging.warning("[Pollinations] Response contained invalid or empty image data.")
-        except urllib.error.HTTPError as he:
-            err_body = he.read().decode("utf-8", errors="ignore")[:150]
-            logging.warning(f"[Pollinations] HTTP {he.code}: {err_body}")
-            if attempt == 2:
-                # Failover to turbo model on Pollinations if FLUX is heavily congested
-                url = f"https://image.pollinations.ai/prompt/{clean_prompt}?width=1024&height=1024&model=turbo&nologo=true&seed={seed}"
-            time.sleep(4)
-        except Exception as e:
-            logging.warning(f"[Pollinations] Generation attempt #{attempt} failed: {e}")
-            if attempt < 3:
-                time.sleep(3)
-
-    return None
-
-
 def huggingface_image(
     hf_token: str = None,
     prompt: str = None,
@@ -291,12 +247,12 @@ def huggingface_image(
     max_rounds: int = 1,
     wait_seconds: int = 0
 ) -> tuple[bytes, str] | None:
-    """Universal image pipeline prioritizing verified real photographs with photorealistic AI backup.
+    """Universal image pipeline prioritizing verified real photographs with Cloudflare AI backup.
 
     Cascade Priority:
     1. Real Photography (Wikipedia PageImages + Unsplash + Openverse + Gemini Vision context check)
     2. Cloudflare Workers AI Account Pool (Grounded photorealistic FLUX / SDXL-Lightning backup)
-    3. Pollinations.ai FLUX (Grounded photorealistic online AI backup)
+    3. None (callers retain their default topic image)
 
     Returns (image_bytes, content_type) tuple or None.
     """
@@ -336,9 +292,5 @@ def huggingface_image(
     if cf_img:
         return cf_img
 
-    # Tier 3: Pollinations.ai FLUX Online Backup (Photorealistic AI Backup)
-    fallback_img = generate_pollinations_image(effective_prompt)
-    if fallback_img:
-        return fallback_img
-
+    logging.info("[ImagePipeline] Real photo and Cloudflare AI unavailable; using default fallback image.")
     return None
