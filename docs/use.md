@@ -66,6 +66,7 @@ All endpoints require `X-API-Key: <API_SECRET_KEY>` or `Authorization: Bearer <A
 | `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secret | Cloudflare R2 media uploads & history persistence |
 | `R2_BUCKET_NAME`, `R2_PUBLIC_URL`, `R2_ENABLED` | Variable | Optional overrides (`newsmacro-media`, `https://cdn.newsmacro.com`, `true`) |
 | `PAT_TOKEN` | Secret | Push baked JSON into `AnamolZ/news-macro` |
+| `GIT_COMMIT_NAME`, `GIT_COMMIT_EMAIL` | Secret | Vercel-linked Git author identity for private `news-macro` deploys |
 | `FIREBASE_SERVICE_ACCOUNT` | Secret | Mobile FCM push notifications |
 | `IG_USER_ID`, `PAGE_ACCESS_TOKEN` | Secret | Instagram Graph API publishing (`@thenewsmacro`) |
 | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID` | Secret | Old Vercel deployment pruning |

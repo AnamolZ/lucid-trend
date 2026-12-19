@@ -190,8 +190,8 @@ jobs:
         id: deploy_cdn
         working-directory: news-macro
         run: |
-          git config --global user.name "${{ vars.GIT_COMMIT_NAME || 'News Macro Bot' }}"
-          git config --global user.email "${{ vars.GIT_COMMIT_EMAIL || 'noreply@newsmacro.com' }}"
+          git config --global user.name "${{ secrets.GIT_COMMIT_NAME || vars.GIT_COMMIT_NAME || 'github-actions[bot]' }}"
+          git config --global user.email "${{ secrets.GIT_COMMIT_EMAIL || vars.GIT_COMMIT_EMAIL || 'github-actions[bot]@users.noreply.github.com' }}"
           git add public/api
           [ -d public/images ] && git add public/images || true
           [ -d public/audio ] && git add public/audio || true
