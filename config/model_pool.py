@@ -18,6 +18,7 @@ class KeyModelCoordinator:
     """Coordinates API key rotation and model tier cascading upon quota exhaustion."""
 
     def __init__(self):
+        """Initialize the key pool, model index, and environment key variables."""
         self.raw_keys = self._load_keys()
         self.bad_keys = set()
         self.model_index = 0
@@ -31,7 +32,7 @@ class KeyModelCoordinator:
         self._sync_environment()
 
     def _load_keys(self) -> list:
-        # Safely read keys from .env without clobbering container Docker hostnames
+        """Load comma-separated Gemini API keys from `.env` and process env vars."""
         from dotenv import dotenv_values
         vals = dotenv_values()
         raw = vals.get("GOOGLE_API_KEYS") or vals.get("GOOGLE_API_KEY") or os.getenv("GOOGLE_API_KEYS") or os.getenv("GOOGLE_API_KEY") or ""
@@ -43,19 +44,16 @@ class KeyModelCoordinator:
 
     @property
     def valid_keys(self) -> list:
+        """Return keys not permanently blacklisted during this session."""
         active = [k for k in self.raw_keys if k not in self.bad_keys]
         return active if active else self.raw_keys
 
     def _sync_environment(self):
+        """Expose the active Gemini API key in both `GOOGLE_API_KEY` and `GEMINI_API_KEY`."""
         active_key = self.get_active_key()
         if active_key:
             os.environ["GOOGLE_API_KEY"] = active_key
             os.environ["GEMINI_API_KEY"] = active_key
-            try:
-                import google.generativeai as genai
-                genai.configure(api_key=active_key)
-            except Exception:
-                pass
 
     def get_active_model(self) -> str:
         """Returns the currently active Gemini model name."""
@@ -67,14 +65,6 @@ class KeyModelCoordinator:
         if not keys:
             return ""
         return keys[self.key_index % len(keys)]
-
-    def advance_key_round_robin(self) -> str:
-        """Proactively advances to the next valid key in round-robin sequence."""
-        keys = self.valid_keys
-        if len(keys) > 1:
-            self.key_index = (self.key_index + 1) % len(keys)
-            self._sync_environment()
-        return self.get_active_key()
 
     def get_active_pair(self) -> tuple:
         """Returns the current active model name and API key pair."""
@@ -147,16 +137,41 @@ def get_active_pair() -> tuple:
     """Retrieves the active model and API key pair."""
     return coordinator.get_active_pair()
 
-def rotate_model(failed_model=None, error_code="") -> str:
-    """Triggers failover and returns the newly active model."""
-    model, _ = coordinator.report_failure(failed_model=failed_model, error_code=error_code)
-    return model
-
-def report_failure(failed_model=None, failed_key=None, error_code="") -> tuple:
+def report_failure(failed_model: str = None, failed_key: str = None, error_code: str = "") -> tuple:
     """Reports a failure to the coordinator to trigger failover."""
     return coordinator.report_failure(failed_model, failed_key, error_code)
 
-def advance_key() -> str:
-    """Proactively advances to the next available API key in round-robin sequence."""
-    return coordinator.advance_key_round_robin()
+
+def generate_text_with_failover(
+    contents,
+    models: tuple[str, ...] = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-flash-latest"),
+    config: dict | None = None,
+    timeout_ms: int = 20000,
+) -> str:
+    """Call Google GenAI `generate_content` with key blacklisting and model failover."""
+    from google import genai
+    from google.genai import types
+
+    last_err: Exception | None = None
+    keys = list(coordinator.valid_keys)
+    for model_name in models:
+        for api_key in keys:
+            if not api_key or api_key in coordinator.bad_keys:
+                continue
+            try:
+                client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
+                resp = client.models.generate_content(model=model_name, contents=contents, config=config)
+                text = (resp.text or "").strip()
+                if text:
+                    return text
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc)
+                if any(term in msg for term in ("API_KEY_INVALID", "API key not valid", "401", "403", "PERMISSION_DENIED")):
+                    coordinator.bad_keys.add(api_key)
+                logging.debug("[GeminiFailover] %s failed: %s", model_name, msg[:120])
+
+    if last_err:
+        raise last_err
+    raise RuntimeError("No valid Gemini API keys configured.")
 

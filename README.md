@@ -1,6 +1,6 @@
 # LucidTrend — Autonomous News & Media Engine
 
-**LucidTrend** is the autonomous backend publishing pipeline powering **[News Macro](https://www.newsmacro.com)**. It scouts live global news, synthesizes publication-ready dispatches with Gemini AI, generates imagery and neural audio narration, stores media in Cloudflare R2, bakes edge-static JSON feeds, and dispatches mobile push notifications and Instagram updates.
+**LucidTrend** is the autonomous AI newsroom backend powering **[News Macro](https://www.newsmacro.com)**, its Android app, and `@thenewsmacro` social channels. It scouts live developments, synthesizes structured articles via Gemini AI, prioritizes verified real photography (with Cloudflare Workers AI as backup), generates neural audio narration, uploads media to Cloudflare R2, bakes static edge JSON payloads, and delivers push alerts, newsletters, and Instagram cards.
 
 ---
 
@@ -8,75 +8,88 @@
 
 ```mermaid
 flowchart LR
-    A["GitHub Actions / CLI"] --> B["LiveScout (RSS & Feeds)"]
-    B --> C["Gemini AI (Multi-Key Pool)"]
-    C --> D["Turso (libSQL Master DB)"]
-    D --> E["Cloudflare AI + Edge TTS"]
-    E --> F["Cloudflare R2 (cdn.newsmacro.com)"]
-    D --> G["Static Baker (feed.json, posts/*.json)"]
-    G --> H["news-macro (Vercel Edge Site)"]
-    D --> I["Firebase FCM (Mobile Push)"]
-    F --> J["Instagram (@newsmacro_ Finance/Crypto)"]
+    A["GitHub Actions / CLI (--once)"] --> B["LiveScout (24h RSS Feeds)"]
+    B --> C["RootAgentEngine (Gemini Multi-Key Failover)"]
+    C --> D["Semantic Dedup & Turso (libSQL)"]
+    D --> E["RealPhotoFinder (Wiki / Unsplash / Openverse)"]
+    E -->|No match| F["Cloudflare AI (FLUX.1 / SDXL Backup)"]
+    E --> G["Edge TTS (.m4a) + R2 CDN (cdn.newsmacro.com)"]
+    F --> G
+    D --> H["Static Baker (feed.json, posts/*.json, search-index.json)"]
+    H --> I["news-macro (Vercel Edge Web + API)"]
+    D --> J["Firebase FCM Push (com.newspluk.app)"]
+    G --> K["Instagram (@thenewsmacro Finance/Crypto)"]
 ```
 
 ---
 
 ## Key Capabilities
 
-- **Multi-Key Gemini Failover:** Automatically rotates across `GOOGLE_API_KEYS` and cascades model tiers on rate limits or timeouts.
-- **Turso (libSQL) Persistence:** Stores full dispatches with a configurable retention window (`RETENTION_DAYS`, default `90`) and purges expired records alongside orphaned R2 assets.
-- **Cloudflare R2 Media CDN:** Uploads desktop `.jpg`, mobile `.webp`, Shorts `_shorts.jpg`, Instagram `-ig.jpg`, and Edge TTS `.m4a` files to `cdn.newsmacro.com` with `immutable` 1-year cache headers.
-- **Edge-Static JSON Baking:** Generates `feed.json` (latest 56 stories), `posts/<slug>.json`, `search-index.json`, and `shorts.json` into `news-macro/public/api/`.
-- **Targeted Social & Mobile Delivery:** Sends rich FCM push notifications to Android users (`com.newspluk.app`) and publishes Finance, Economy, and Crypto dispatches as `1080×1350` branded news cards to `@newsmacro_`.
+- **Multi-Key Gemini Failover:** Automatically blacklists dead keys (`401`/`403`) and cascades across model tiers (`gemini-3-flash-preview` -> `gemini-flash-lite-latest` -> `gemini-flash-latest`) in `config/model_pool.py`.
+- **Real-Photography-First Image Pipeline:** Searches Wikipedia PageImages, Unsplash, and Openverse, verifies context + visual diversity with Gemini Vision (`meta/real_image_history.json` in R2), falls back to Cloudflare Workers AI only when no real photo passes, and keeps deterministic topic imagery as final safety net.
+- **Turso (libSQL) Persistence & Cleanup:** Enforces strict SQL statement error checks, upserts articles, maintains `"Breaking News"` on the latest 8 posts (< 24h), and purges records older than `RETENTION_DAYS` (default `90`) alongside orphaned R2 objects.
+- **Edge-Static JSON Baking:** Generates `feed.json` (latest 56 posts), `posts/<slug>.json`, and `search-index.json` into `news-macro/public/api/` with deterministic SEO keyword extraction (`enhance_feed_seo.py`).
+- **Targeted Distribution:** Dispatches HTML newsletters via Brevo SMTP, rich FCM notifications to Android (`newsmacro://post/<id>`), and `1080x1350` branded cards to [@thenewsmacro](https://www.instagram.com/thenewsmacro/) (with 24h freshness and 3-layer R2 + live IG duplicate protection).
 
 ---
 
-## Project Layout
+## Project Structure
 
 ```text
 lucid-trend/
 ├── .github/workflows/
-│   └── scheduled_publish.yml   # Autonomous CI pipeline (scout -> bake -> push -> notify -> IG)
+│   └── scheduled_publish.yml   # CI pipeline (scout -> bake -> deploy -> push -> IG)
 ├── api/
-│   └── server.py               # FastAPI management server
+│   └── server.py               # FastAPI management server (port 8000)
 ├── config/
-│   ├── config.py               # Agent instruction & runtime configs
-│   ├── constants.py            # Editorial desks, AI authors, and canonical URLs
-│   ├── logging_config.py       # Rotating console/file logger
-│   ├── model_pool.py           # Multi-key & model tier failover coordinator
-│   └── settings.py             # Schedule slots and environment settings
+│   ├── config.py               # Monograph editorial instructions & JSON schema
+│   ├── constants.py            # AI author personas, topic pools, anti-cliche filters
+│   ├── logging_config.py       # Rotating console/file logger & transport noise filter
+│   └── model_pool.py           # Shared google-genai multi-key & model tier coordinator
+├── docs/
+│   ├── mechanism.md            # Pipeline mechanics and stage breakdown
+│   └── use.md                  # CLI, API endpoints, and GitHub Actions secrets guide
 ├── engine/
-│   ├── agent_engine.py         # Async Gemini ADK runner with retry/failover
-│   ├── live_scout.py           # Real-time RSS & news intelligence scout
-│   └── root_agent.py           # Two-stage discovery + synthesis coordinator
+│   ├── agent_engine.py         # Async Google ADK runner with retry/backoff/failover
+│   ├── live_scout.py           # Live RSS feed & Google News intelligence scout
+│   ├── root_agent.py           # Two-stage discovery & synthesis coordinator
+│   └── slot_coordinator.py     # Time-slot category rotation
 ├── scripts/
-│   └── enhance_feed_seo.py     # Feed JSON SEO enrichment pass
+│   └── enhance_feed_seo.py     # Deterministic SEO metadata enrichment for feed JSON
 ├── service/
-│   ├── audio/synthesizer.py    # Edge TTS narration + R2 upload
-│   ├── data_cleaning/gemini.py # Extraction & duplicate detection
-│   ├── emails/                 # Brevo SMTP newsletter dispatchers
-│   ├── export/static_baker.py  # Static JSON baker + R2 image variant uploader
-│   ├── image_helper/           # Cloudflare Workers AI FLUX.1 image generator
-│   ├── instagram/publisher.py  # 1080x1350 IG card renderer + Graph API publisher
-│   ├── notifications/          # Firebase Admin FCM push service
-│   ├── posts/insert_posts.py   # DB upsert + background asset workers
-│   ├── storage/r2_client.py    # Async aioboto3 Cloudflare R2 client
-│   └── tursodb/client.py       # Turso HTTP pipeline client
-├── main.py                     # CLI & scheduler entry point
-└── pyproject.toml              # Python 3.11+ uv dependencies
+│   ├── audio/synthesizer.py    # Edge TTS .m4a narration synthesis + R2 upload
+│   ├── cleanup/temp_cleaner.py # Shared TEMP_DIR management & expiry cleaner
+│   ├── data_cleaning/gemini.py # Zero-token local extractor + semantic dedup
+│   ├── emails/                 # Direct subscriber briefing & Brevo SMTP transport
+│   ├── export/static_baker.py  # Turso -> static JSON baker & R2 image uploader
+│   ├── image_helper/           # Real photo finder (tier 1) + Cloudflare AI (tier 2)
+│   ├── instagram/publisher.py  # IG card renderer, Graph API publisher & CI helpers
+│   ├── notifications/          # Firebase Admin FCM push notification dispatcher
+│   ├── posts/insert_posts.py   # DB upsert + parallel visual/audio asset workers
+│   ├── scheduler/              # Continuous daemon scheduler & slot reshuffling
+│   ├── storage/r2_client.py    # Async aioboto3 Cloudflare R2 storage client
+│   ├── telemetry/              # Multi-key RPM/daily quota tracker
+│   └── tursodb/client.py       # Turso HTTP pipeline client & R2 orphan cleanup
+├── template/
+│   └── notify_subscriber.py    # Escaped HTML daily briefing email template
+├── tools/
+│   ├── cleanup_vercel.py       # Prunes old Vercel deployments (keeps live + rollback)
+│   └── cli.py                  # Authenticated remote management CLI client
+├── main.py                     # CLI (`--once`, `--now`, `--server`) & daemon entrypoint
+└── pyproject.toml              # Python 3.11+ uv project configuration
 ```
 
 ---
 
 ## Local Development
 
-1. **Install dependencies** using `uv`:
+1. **Install dependencies:**
    ```bash
    uv sync
    ```
 2. **Configure environment variables:**
-   Copy `.env.example` to `.env` and populate your Gemini, Turso, Cloudflare R2, Brevo SMTP, and Firebase credentials.
-3. **Run a single autonomous cycle:**
+   Copy `.env.example` to `.env` and populate Gemini, Turso, Unsplash, Cloudflare Workers AI/R2, Brevo SMTP, Firebase, and Instagram credentials.
+3. **Run a single autonomous publish cycle:**
    ```bash
    uv run python main.py --once
    ```
@@ -95,3 +108,4 @@ lucid-trend/
 
 - [System Mechanism & Pipeline Flow](docs/mechanism.md)
 - [CLI & API Operations Guide](docs/use.md)
+- [Full Cross-Repo Architecture](../ARCHITECTURE.md)

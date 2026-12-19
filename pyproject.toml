@@ -1,22 +1,22 @@
 [project]
 name = "lucidtrend"
-version = "0.2.0"
-description = "LucidTrend is an advanced, fully automated autonomous agent system designed to scout, analyze, and publish high-impact technology news."
+version = "0.3.0"
+description = "Autonomous AI newsroom engine that scouts, synthesizes, illustrates, narrates, and publishes News Macro dispatches."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "google-adk>=1.19.0",
-    "google-generativeai>=0.8.5",
+    "google-genai>=1.0.0",
     "pillow>=12.0.0",
     "python-dotenv>=1.2.1",
     "schedule>=1.2.2",
-    "celery>=5.3.6",
-    "redis>=5.0.1",
     "fastapi>=0.110.0",
     "uvicorn>=0.28.0",
+    "pydantic>=2.6.0",
     "requests>=2.31.0",
     "firebase-admin>=6.5.0",
     "edge-tts>=7.3.1",
     "aioboto3>=12.3.0",
+    "botocore>=1.34.0",
 ]
 

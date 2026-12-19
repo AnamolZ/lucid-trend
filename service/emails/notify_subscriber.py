@@ -1,12 +1,33 @@
-"""Newsletter subscriber notification dispatcher via Celery background tasks."""
+"""Direct newsletter subscriber and mobile push notification dispatcher."""
 
 import json
 import os
 import logging
-from service.tasks.tasks import send_email_task
+
+from service.tursodb.client import TursoDBService
+from service.emails.sender import send_bulk_emails
+from template.notify_subscriber import notify_subscriber_template
+
+
+def _dispatch_newsletter_emails(news_data: list) -> int:
+    """Build and send the HTML briefing email directly to verified subscribers."""
+    turso = TursoDBService()
+    subscribers = turso.fetch_verified_subscribers()
+    if not subscribers:
+        logging.info("[EmailWorker] No verified subscribers found.")
+        return 0
+
+    first_title = news_data[0].get("title", "Daily Briefing") if news_data else "Daily Briefing"
+    subject = f"Your Daily Brief - News Macro: {first_title[:45]}"
+    html_body = notify_subscriber_template(news_data)
+    entries = [(email, subject, html_body) for email in subscribers]
+    sent_count = send_bulk_emails(entries)
+    logging.info(f"[EmailWorker] Dispatched newsletter to {sent_count}/{len(subscribers)} subscriber(s).")
+    return sent_count
+
 
 def notify_subscribers(data_or_path, model=None, mongo_uri: str = None, smtp_server: str = None, smtp_user: str = None, smtp_password: str = None) -> bool:
-    """Dispatches newsletter briefing task to background worker for verified subscribers."""
+    """Dispatch newsletter emails and optional mobile push alerts for published articles."""
     if isinstance(data_or_path, list):
         news_data = data_or_path
     elif isinstance(data_or_path, str) and os.path.exists(data_or_path):
@@ -20,55 +41,22 @@ def notify_subscribers(data_or_path, model=None, mongo_uri: str = None, smtp_ser
         logging.info("[NotifySubscribers] No news articles to dispatch.")
         return True
 
-    news_json_str = json.dumps(news_data, ensure_ascii=False)
-    logging.info(f"[NotifySubscribers] Queuing newsletter & mobile push dispatch for {len(news_data)} articles...")
-
-    import sys
-    is_standalone_cli = "--once" in sys.argv or "--now" in sys.argv
-    use_celery = bool(os.getenv("CELERY_BROKER_URL")) and not os.getenv("GITHUB_ACTIONS") and not is_standalone_cli
-
     skip_push = os.getenv("SKIP_PUSH_NOTIFICATIONS") == "1"
+    logging.info(f"[NotifySubscribers] Dispatching newsletter for {len(news_data)} article(s)...")
 
-    if use_celery:
-        # 1. Dispatch Email Newsletter Task via Celery
+    try:
+        _dispatch_newsletter_emails(news_data)
+    except Exception as exc:
+        logging.warning(f"[NotifySubscribers] Email dispatch warning: {exc}")
+
+    if not skip_push:
         try:
-            email_task = send_email_task.delay(news_json_str)
-            logging.info("[NotifySubscribers] Queued email newsletter dispatch task via Celery.")
-        except Exception as e:
-            logging.warning(f"[NotifySubscribers] Failed to queue email task: {e}")
-
-        # 2. Dispatch Mobile Push Notifications Task (Firebase FCM) via Celery (if not deferred)
-        if not skip_push:
-            try:
-                from service.tasks.tasks import send_push_notifications_batch_task
-                push_task = send_push_notifications_batch_task.delay(news_json_str)
-                logging.info("[NotifySubscribers] Queued mobile push notification task via Celery.")
-            except Exception as push_err:
-                logging.warning(f"[NotifySubscribers] Celery push queue offline ({push_err}). Dispatching inline push...")
-                try:
-                    from service.notifications.push_service import send_article_push
-                    for art in news_data:
-                        send_article_push(art)
-                except Exception as inline_err:
-                    logging.error(f"[NotifySubscribers] Inline push dispatch failed: {inline_err}")
-        else:
-            logging.info("[NotifySubscribers] Push notification deferred until static CDN deployment finishes.")
+            from service.notifications.push_service import send_article_push
+            for art in news_data:
+                send_article_push(art)
+        except Exception as push_err:
+            logging.warning(f"[NotifySubscribers] Direct push notification warning: {push_err}")
     else:
-        # Direct execution without Celery / Redis in CI or standalone mode
-        logging.info("[NotifySubscribers] Dispatching newsletter directly...")
-        try:
-            send_email_task(news_json_str)
-        except Exception as e:
-            logging.warning(f"[NotifySubscribers] Direct email dispatch warning: {e}")
-
-        if not skip_push:
-            try:
-                from service.notifications.push_service import send_article_push
-                for art in news_data:
-                    send_article_push(art)
-            except Exception as inline_err:
-                logging.warning(f"[NotifySubscribers] Direct push notification warning: {inline_err}")
-        else:
-            logging.info("[NotifySubscribers] Push notification deferred until static CDN deployment finishes.")
+        logging.info("[NotifySubscribers] Push notification deferred until static CDN deployment finishes.")
 
     return True

@@ -10,7 +10,6 @@ Usage: python scripts/enhance-feed-seo.py [feed_path]
 """
 
 import json
-import os
 import sys
 import logging
 from pathlib import Path
@@ -19,7 +18,7 @@ from pathlib import Path
 if not logging.getLogger().handlers:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)-7s | %(message)s')
 
-BASE_URL = 'https://newsmacro.com'
+BASE_URL = 'https://www.newsmacro.com'
 
 def truncate(text, max_length):
     """Truncate text to specified length."""
@@ -321,7 +320,7 @@ if __name__ == '__main__':
         enhance_feed_file(sys.argv[1])
     else:
         # Resolve project structure
-        base_dir = Path(__file__).parent.parent.parent
+        base_dir = Path(__file__).resolve().parent.parent
         parent_dir = base_dir.parent
         target_dirs = [
             parent_dir / "news-macro" / "public" / "api",

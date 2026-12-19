@@ -22,6 +22,19 @@ class TursoDBService:
             self.http_url = None
         self.auth_token = auth_token or os.getenv("TURSO_AUTH_TOKEN")
 
+    @staticmethod
+    def _extract_rows(res: dict) -> list:
+        """Safely extract rows from the first Turso pipeline response entry."""
+        results = res.get("results", []) if isinstance(res, dict) else []
+        if not results:
+            return []
+        return results[0].get("response", {}).get("result", {}).get("rows", [])
+
+    @staticmethod
+    def _cell_value(cell):
+        """Unwrap Turso cell wrapper dictionaries into plain scalar values."""
+        return cell.get("value") if isinstance(cell, dict) else cell
+
     def execute_batch(self, statements: list) -> dict:
         """Executes a list of SQL statement dicts [{sql: '...', args: [...]}] against Turso pipeline."""
         if not self.http_url or not self.auth_token:
@@ -60,10 +73,14 @@ class TursoDBService:
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+                errors = []
                 for idx, r in enumerate(data.get("results", [])):
                     if r.get("type") == "error":
                         err_msg = r.get("error", {}).get("message", "Unknown Turso SQL error")
                         logging.error(f"[TursoDB] Statement #{idx} error: {err_msg}")
+                        errors.append(f"#{idx}: {err_msg}")
+                if errors:
+                    raise RuntimeError("Turso SQL statement error(s): " + "; ".join(errors))
                 return data
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
@@ -116,12 +133,8 @@ class TursoDBService:
         if not self.http_url or table not in ("posts", "shorts"):
             return set()
         res = self.execute(f"SELECT id FROM {table};")
-        rows = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
-        return {
-            str(r[0].get("value") if isinstance(r[0], dict) else r[0])
-            for r in rows
-            if r and r[0]
-        }
+        rows = self._extract_rows(res)
+        return {str(self._cell_value(r[0])) for r in rows if r and r[0]}
 
     def delete_older_than_days(self, days: int = 90) -> int:
         """Purges articles and shorts older than `days` and deletes their R2 assets."""
@@ -131,32 +144,25 @@ class TursoDBService:
         cutoff_space = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
         logging.info(f"[TursoDB] Purging posts & shorts older than {days} days (cutoff: {cutoff_iso})...")
         try:
-            # 1. Purge expired posts
             id_res = self.execute(
                 "SELECT id FROM posts WHERE published_at < ? OR (published_at IS NULL AND created_at < ?);",
                 [cutoff_iso, cutoff_space],
             )
-            expired_rows = id_res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
             expired_post_ids = [
-                (r[0].get("value") if isinstance(r[0], dict) else r[0])
-                for r in expired_rows
-                if r and r[0]
+                self._cell_value(r[0]) for r in self._extract_rows(id_res) if r and r[0]
             ]
 
             sql = "DELETE FROM posts WHERE published_at < ? OR (published_at IS NULL AND created_at < ?);"
             res = self.execute(sql, [cutoff_iso, cutoff_space])
-            affected = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("affected_row_count", 0)
+            results = res.get("results", [])
+            affected = results[0].get("response", {}).get("result", {}).get("affected_row_count", 0) if results else 0
             logging.info(f"[TursoDB] Purge executed: {affected} expired articles removed.")
 
-            # 2. Purge expired shorts
             expired_short_ids = []
             try:
                 s_id_res = self.execute("SELECT id FROM shorts WHERE published_at < ?;", [cutoff_iso])
-                s_rows = s_id_res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
                 expired_short_ids = [
-                    (r[0].get("value") if isinstance(r[0], dict) else r[0])
-                    for r in s_rows
-                    if r and r[0]
+                    self._cell_value(r[0]) for r in self._extract_rows(s_id_res) if r and r[0]
                 ]
                 if expired_short_ids:
                     self.execute("DELETE FROM shorts WHERE published_at < ?;", [cutoff_iso])
@@ -171,7 +177,7 @@ class TursoDBService:
             return 0
 
     def insert_documents(self, documents: list, purge_older_than_days: int = None) -> list:
-        """Persists article documents into Turso 'posts' table."""
+        """Persists article documents into Turso 'posts' table, then runs retention cleanup."""
         if not self.http_url:
             return []
 
@@ -180,12 +186,6 @@ class TursoDBService:
                 purge_older_than_days = int(os.getenv("RETENTION_DAYS", "90"))
             except Exception:
                 purge_older_than_days = 90
-
-        if purge_older_than_days and purge_older_than_days > 0:
-            try:
-                self.delete_older_than_days(days=purge_older_than_days)
-            except Exception as e:
-                logging.warning(f"[TursoDB] Purge warning: {e}")
 
         if not documents:
             return []
@@ -242,6 +242,11 @@ class TursoDBService:
         try:
             self.execute_batch(statements)
             logging.info(f"[TursoDB] Successfully upserted {len(inserted_ids)} articles.")
+            if purge_older_than_days and purge_older_than_days > 0:
+                try:
+                    self.delete_older_than_days(days=purge_older_than_days)
+                except Exception as purge_err:
+                    logging.warning(f"[TursoDB] Post-insert purge warning: {purge_err}")
             return inserted_ids
         except Exception as e:
             logging.error(f"[TursoDB] Batch insert error: {e}")
@@ -419,7 +424,6 @@ class TursoDBService:
             return False
         if not max_age_hours or not raw_pub:
             return True
-        from datetime import datetime, timezone, timedelta
         ref_now = now_utc or datetime.now(timezone.utc)
         cutoff = ref_now - timedelta(hours=max_age_hours)
         try:
@@ -437,9 +441,7 @@ class TursoDBService:
 
         sql = "SELECT id, category, published_at FROM posts ORDER BY published_at DESC, id DESC LIMIT 750;"
         res = self.execute(sql)
-        rows = res.get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
-
-        from datetime import datetime, timezone
+        rows = self._extract_rows(res)
         now_utc = datetime.now(timezone.utc)
 
         statements = []
@@ -537,52 +539,6 @@ class TursoDBService:
         except Exception as e:
             logging.error(f"[TursoDB] Error marking post '{post_id}' as notified: {e}")
             return False
-
-    def insert_shorts(self, shorts_documents: list) -> list:
-        """Persists short-form card documents into Turso 'shorts' table."""
-        if not self.http_url or not shorts_documents:
-            return []
-
-        statements = []
-        inserted_ids = []
-
-        upsert_query = """
-            INSERT INTO shorts (id, title, facts, news_items, image, category, published_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                title = excluded.title,
-                facts = excluded.facts,
-                news_items = excluded.news_items,
-                image = excluded.image,
-                category = excluded.category,
-                published_at = excluded.published_at;
-        """
-
-        for doc in shorts_documents:
-            short_id = doc.get("id")
-            title = doc.get("title", "")
-            raw_facts = doc.get("facts", [])
-            facts = json.dumps(raw_facts) if isinstance(raw_facts, list) else str(raw_facts)
-            raw_items = doc.get("news_items", [])
-            news_items = json.dumps(raw_items) if isinstance(raw_items, list) else str(raw_items)
-            image = doc.get("image", "")
-            raw_cat = doc.get("category", ["Shorts"])
-            category = json.dumps(raw_cat) if isinstance(raw_cat, list) else str(raw_cat)
-            published_at = doc.get("published_at") or datetime.now(timezone.utc).isoformat()
-
-            statements.append({
-                "sql": upsert_query,
-                "args": [short_id, title, facts, news_items, image, category, published_at]
-            })
-            inserted_ids.append(short_id)
-
-        try:
-            self.execute_batch(statements)
-            logging.info(f"[TursoDB] Upserted {len(inserted_ids)} records to dedicated 'shorts' table.")
-            return inserted_ids
-        except Exception as e:
-            logging.error(f"[TursoDB] Shorts insert error: {e}")
-            return []
 
     def fetch_recent_shorts_for_export(self, limit: int = 50) -> list:
         """Retrieves recent shorts from the dedicated 'shorts' table."""

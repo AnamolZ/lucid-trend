@@ -6,16 +6,15 @@ import json
 import logging
 import os
 import re
+import tempfile
 import textwrap
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
-from google import genai
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-from config.model_pool import get_active_key, get_active_model
 from service.data_cleaning.gemini import are_articles_semantic_duplicates
 from service.storage.r2_client import get_r2_client
 
@@ -127,34 +126,11 @@ def _generate_caption(article: Dict[str, Any]) -> str:
 
     fallback = f"{title}\n\n{summary[:300]}\n\n#{category.replace(' ', '')} #News #Trending #Update"
 
-    raw_pool = ",".join(
-        filter(
-            None,
-            [
-                os.getenv("GOOGLE_API_KEYS", ""),
-                os.getenv("GEMINI_API_KEY_POOL", ""),
-                os.getenv("GOOGLE_API_KEY", ""),
-                os.getenv("GEMINI_API_KEY", ""),
-            ],
-        )
-    )
-    keys = []
-    for k in raw_pool.split(","):
-        k = k.strip()
-        if k and k not in keys:
-            keys.append(k)
-    if not keys:
-        active = get_active_key()
-        if active:
-            keys.append(active)
-    if not keys:
-        return fallback[:2200]
-
     prompt = (
         "Write an engaging Instagram caption that summarizes the WHOLE context of this news article "
         "in 5 to 6 concise lines, with a blank line between each line for clean readability, "
         "ending the final line with a thought-provoking question for readers. "
-        "Follow with a blank line and 8-12 popular, relevant hashtags that suit the passage. "
+        "Follow with a blank line and 3-5 focused, relevant hashtags that suit the passage. "
         "ANTI-CLICHÉ: Strictly forbid buzzwords ('game-changer', 'revolutionizing', 'must-watch', 'unleash', 'shatters'). "
         "Use plain, concrete language. Avoid all emojis. Plain text only, no markdown.\n\n"
         f"Category: {category}\n"
@@ -162,19 +138,18 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         f"Summary: {summary[:800]}"
     )
 
-    for idx, api_key in enumerate(keys, start=1):
-        try:
-            client = genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model="gemini-flash-lite-latest",
-                contents=prompt,
-                config={"max_output_tokens": 350, "temperature": 0.7},
-            )
-            text = (response.text or "").strip()
-            if text:
-                return text[:2200]
-        except Exception as exc:
-            logging.warning("[InstagramPublish] Gemini key %d/%d failed: %s", idx, len(keys), exc)
+    try:
+        from config.model_pool import generate_text_with_failover
+
+        text = generate_text_with_failover(
+            prompt,
+            models=("gemini-flash-lite-latest", "gemini-3-flash-preview"),
+            config={"max_output_tokens": 350, "temperature": 0.7},
+        )
+        if text:
+            return text[:2200]
+    except Exception as exc:
+        logging.warning("[InstagramPublish] Gemini caption generation failed: %s", exc)
 
     return fallback[:2200]
 
@@ -512,3 +487,132 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             logging.error("[InstagramPublish] Failed to publish '%s' (%s): %s", article.get("title"), image_url, pub_err)
 
     return published_count
+
+
+def _select_target_post(feed_file: str = "../news-macro/public/api/feed.json") -> Optional[Dict[str, Any]]:
+    """Return the freshly published feed entry for this CI run, if available."""
+    if not os.path.exists(feed_file):
+        return None
+    with open(feed_file, "r", encoding="utf-8") as f:
+        posts = json.load(f).get("posts", [])
+    if not posts:
+        return None
+
+    marker = os.path.join(tempfile.gettempdir(), "lucid_last_published_ids.json")
+    published_ids: List[str] = []
+    if os.path.exists(marker):
+        with open(marker, "r", encoding="utf-8") as mf:
+            published_ids = json.load(mf)
+
+    if published_ids:
+        return next((item for item in posts if item.get("id") in published_ids), None)
+    return posts[0]
+
+
+def prepare_ci_instagram_card(feed_file: str = "../news-macro/public/api/feed.json") -> Optional[str]:
+    """Generate and upload the Instagram news-card image + caption into temp artifacts for deployment."""
+    p = _select_target_post(feed_file)
+    if not p:
+        print("[InstagramPrep] No freshly published post found in feed.json matching this run.")
+        return None
+
+    pid = p.get("id")
+    if not pid:
+        return None
+
+    fresh, fresh_reason = is_instagram_fresh(p)
+    if not fresh:
+        print(f"[InstagramPrep] Skipping stale article {pid}: {fresh_reason}")
+        return None
+    if not is_instagram_eligible(p):
+        print(f"[InstagramPrep] Skipping non-finance/crypto article: {pid}")
+        return None
+    is_dup, reason = is_duplicate_instagram_post(p)
+    if is_dup:
+        print(f"[InstagramPrep] Skipping duplicate article {pid}: {reason}")
+        return None
+
+    tmp_dir = tempfile.gettempdir()
+    local_src = f"../news-macro/public/images/{pid}.jpg"
+    src_url = (p.get("image") or p.get("image_url") or "").strip()
+    tmp_src = os.path.join(tmp_dir, f"{pid}.jpg")
+
+    if os.path.exists(local_src):
+        src = local_src
+    elif src_url.startswith(("http://", "https://")):
+        resp = requests.get(src_url, timeout=20)
+        resp.raise_for_status()
+        with open(tmp_src, "wb") as imgf:
+            imgf.write(resp.content)
+        src = tmp_src
+    else:
+        return None
+
+    caption = _generate_caption(p)
+    caption_path = os.path.join(tmp_dir, "ig_caption.txt")
+    with open(caption_path, "w", encoding="utf-8") as cf:
+        cf.write(caption)
+
+    first_line = next((l.strip() for l in caption.splitlines() if l.strip()), "")
+    tmp_dst = os.path.join(tmp_dir, f"{pid}-ig.jpg")
+    create_ig_card(src, tmp_dst, p.get("title", ""), first_line or p.get("description") or p.get("summary") or "")
+
+    r2 = get_r2_client()
+    url_file = os.path.join(tmp_dir, "ig_image_url.txt")
+    if r2 and r2.is_available:
+        with open(tmp_dst, "rb") as df:
+            ig_url = r2.upload_bytes_sync(df.read(), f"images/{pid}-ig.jpg", content_type="image/jpeg")
+        with open(url_file, "w", encoding="utf-8") as uf:
+            uf.write(ig_url)
+        print("Uploaded IG card to R2:", ig_url)
+        return ig_url
+
+    os.makedirs("../news-macro/public/images", exist_ok=True)
+    dst = f"../news-macro/public/images/{pid}-ig.jpg"
+    with open(tmp_dst, "rb") as sf, open(dst, "wb") as df:
+        df.write(sf.read())
+    print("Created local IG card:", dst)
+    return dst
+
+
+def publish_ci_instagram_card(feed_file: str = "../news-macro/public/api/feed.json") -> int:
+    """Publish the prepared Instagram dispatch card using staged temp artifacts."""
+    target = _select_target_post(feed_file)
+    if not target:
+        print("[InstagramPublish] Skipped: no freshly published post matching this run.")
+        return 0
+
+    tmp_dir = tempfile.gettempdir()
+    latest = dict(target)
+    caption_path = os.path.join(tmp_dir, "ig_caption.txt")
+    if os.path.exists(caption_path):
+        with open(caption_path, "r", encoding="utf-8") as cf:
+            latest["ig_caption"] = cf.read().strip()
+
+    pid = latest.get("id")
+    url_file = os.path.join(tmp_dir, "ig_image_url.txt")
+    if os.path.exists(url_file):
+        with open(url_file, "r", encoding="utf-8") as uf:
+            latest["image_url"] = uf.read().strip()
+    elif pid and os.path.exists(f"../news-macro/public/images/{pid}-ig.jpg"):
+        latest["image_url"] = f"https://www.newsmacro.com/images/{pid}-ig.jpg"
+    else:
+        img = (latest.get("image") or latest.get("image_url") or "").strip()
+        if img.startswith(("http://", "https://")):
+            latest["image_url"] = img
+        elif pid:
+            latest["image_url"] = f"https://cdn.newsmacro.com/images/{pid}.jpg"
+
+    count = publish_articles_to_instagram([latest])
+    print(f"[InstagramPublish] Published {count} post(s) to Instagram.")
+    return count
+
+
+if __name__ == "__main__":
+    import sys
+
+    action = sys.argv[1] if len(sys.argv) > 1 else ""
+    if action == "prep":
+        prepare_ci_instagram_card()
+    elif action == "publish":
+        publish_ci_instagram_card()

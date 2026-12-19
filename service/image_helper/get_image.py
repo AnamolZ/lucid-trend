@@ -13,7 +13,7 @@ import logging
 import urllib.request
 import urllib.error
 from dotenv import load_dotenv
-from config.constants import ANTI_CLICHE_WORDS
+from config.constants import ANTI_CLICHE_WORDS, match_article_topic
 
 load_dotenv()
 
@@ -66,29 +66,23 @@ def build_grounded_flux_prompt(
     raw_prompt = (prompt or "").strip()
     is_abstract_cliche = any(cliche in raw_prompt.lower() for cliche in _AI_SLOP_CLICHES)
 
-    # Concrete, real-world editorial press photography anchors per beat (no CGI/hologram tropes)
-    if any(k in text_corpus for k in ["bitcoin", "crypto", "ethereum", "blockchain", "solana", "stablecoin", "usdc", "usdt", "defi", "web3"]):
-        anchor = f"Editorial documentary photograph inside a modern institutional digital-asset research office in Zurich or New York, analysts at standard dual-monitor workstations reviewing market order books and hardware security modules under natural daylight through blinds. Subject: {title or 'Crypto Market Structure'}"
-    elif any(k in text_corpus for k in ["swift", "banking", "treasury", "settlement", "liquidity", "forex", "etf", "capital", "inflation", "bond", "yield", "fed", "macroeconomic", "tariff", "central bank"]):
-        anchor = f"Reuters-style documentary photograph of an active institutional trading desk or central bank press corridor, brokers in business attire checking multi-screen financial charts in natural daytime lighting, subtle ambient glass reflections. Subject: {title or 'Global Markets'}"
-    elif any(k in text_corpus for k in ["geopolitics", "diplomacy", "treaty", "sanctions", "sovereignty", "nato", "summit", "defense", "maritime", "military", "border"]):
-        anchor = f"Associated Press documentary photograph of an international diplomatic summit hall or strategic coastal corridor in overcast morning light, national flags, press briefing microphones on a wooden podium, shallow depth of field. Subject: {title or 'Geopolitical Affairs'}"
-    elif any(k in text_corpus for k in ["quantum", "qubit", "cryostat", "superconductor"]):
-        anchor = f"Documentary photograph inside an academic physics laboratory, researchers in casual lab coats inspecting a cylindrical brass and stainless-steel dilution refrigerator cryostat suspended from a rigid aluminum frame under white overhead fluorescent lights. Subject: {title or 'Quantum Hardware'}"
-    elif any(k in text_corpus for k in ["math", "formal proof", "theorem", "reasoning", "symbolic", "verification"]):
-        anchor = f"Candid documentary photograph in a university research seminar room, mathematicians standing near a chalk-smudged green blackboard covered in handwritten proofs, natural window light across wooden desks and open laptops. Subject: {title or 'Mathematical Research'}"
-    elif any(k in text_corpus for k in ["chip", "semiconductor", "gpu", "tpu", "hardware", "nvidia", "silicon", "transistor", "dram", "wafer", "tsmc", "asml"]):
-        anchor = f"Industrial photojournalism shot inside a real semiconductor cleanroom facility, engineers in white Tyvek bunny suits and safety goggles examining an iridescent bare silicon wafer beside stainless steel lithography machinery under even white cleanroom lighting. Subject: {title or 'Semiconductor Manufacturing'}"
-    elif bool(re.search(r'\b(code|developer|ide|compiler|rust|python|software|api|framework|library|linux|kernel)\b', text_corpus)):
-        anchor = f"Natural candid documentary photograph of a software engineer working on a matte laptop and external vertical monitor in a quiet daytime engineering office with potted plants and natural window light, unposed desk clutter, realistic keyboard and coffee mug. Subject: {title or 'Software Engineering'}"
-    elif any(k in text_corpus for k in ["security", "vulnerability", "hack", "cyber", "malware", "firewall", "encryption", "zero-day"]):
-        anchor = f"Real-world editorial photograph of an enterprise incident-response conference room, network security engineers reviewing log timelines on ordinary wall displays and laptops in neutral fluorescent office light. Subject: {title or 'Cybersecurity'}"
-    elif any(k in text_corpus for k in ["robot", "humanoid", "autonomous", "drone", "actuator", "satellite", "aerospace", "rocket"]):
-        anchor = f"Candid press photograph inside an industrial robotics and aerospace assembly bay, mechanical engineers with safety glasses and hand tools testing metal actuators and wiring harnesses on a brushed steel workbench under warehouse skylighting. Subject: {title or 'Robotics and Aerospace'}"
-    elif any(k in text_corpus for k in ["datacenter", "cloud", "server", "cluster", "kubernetes", "infra", "ai model", "llm", "inference"]):
-        anchor = f"Documentary photograph looking down a long industrial server aisle inside a working hyperscale data center, perforated grey steel cabinet doors, neat yellow fiber patch cables overhead, cool utilitarian aisle lighting, technician inspecting a rack in the background. Subject: {title or 'Compute Infrastructure'}"
-    else:
-        anchor = f"Candid editorial documentary photograph illustrating {title or 'current industry developments'}, authentic real-world workplace or industrial setting, natural ambient daylight, unposed photojournalistic framing"
+    topic = match_article_topic(text_corpus)
+    _anchors = {
+        "crypto": f"Editorial documentary photograph inside a modern institutional digital-asset research office in Zurich or New York, analysts at standard dual-monitor workstations reviewing market order books and hardware security modules under natural daylight through blinds. Subject: {title or 'Crypto Market Structure'}",
+        "finance": f"Reuters-style documentary photograph of an active institutional trading desk or central bank press corridor, brokers in business attire checking multi-screen financial charts in natural daytime lighting, subtle ambient glass reflections. Subject: {title or 'Global Markets'}",
+        "geopolitics": f"Associated Press documentary photograph of an international diplomatic summit hall or strategic coastal corridor in overcast morning light, national flags, press briefing microphones on a wooden podium, shallow depth of field. Subject: {title or 'Geopolitical Affairs'}",
+        "quantum": f"Documentary photograph inside an academic physics laboratory, researchers in casual lab coats inspecting a cylindrical brass and stainless-steel dilution refrigerator cryostat suspended from a rigid aluminum frame under white overhead fluorescent lights. Subject: {title or 'Quantum Hardware'}",
+        "math": f"Candid documentary photograph in a university research seminar room, mathematicians standing near a chalk-smudged green blackboard covered in handwritten proofs, natural window light across wooden desks and open laptops. Subject: {title or 'Mathematical Research'}",
+        "chips": f"Industrial photojournalism shot inside a real semiconductor cleanroom facility, engineers in white Tyvek bunny suits and safety goggles examining an iridescent bare silicon wafer beside stainless steel lithography machinery under even white cleanroom lighting. Subject: {title or 'Semiconductor Manufacturing'}",
+        "software": f"Natural candid documentary photograph of a software engineer working on a matte laptop and external vertical monitor in a quiet daytime engineering office with potted plants and natural window light, unposed desk clutter, realistic keyboard and coffee mug. Subject: {title or 'Software Engineering'}",
+        "security": f"Real-world editorial photograph of an enterprise incident-response conference room, network security engineers reviewing log timelines on ordinary wall displays and laptops in neutral fluorescent office light. Subject: {title or 'Cybersecurity'}",
+        "robotics": f"Candid press photograph inside an industrial robotics and aerospace assembly bay, mechanical engineers with safety glasses and hand tools testing metal actuators and wiring harnesses on a brushed steel workbench under warehouse skylighting. Subject: {title or 'Robotics and Aerospace'}",
+        "cloud": f"Documentary photograph looking down a long industrial server aisle inside a working hyperscale data center, perforated grey steel cabinet doors, neat yellow fiber patch cables overhead, cool utilitarian aisle lighting, technician inspecting a rack in the background. Subject: {title or 'Compute Infrastructure'}",
+    }
+    anchor = _anchors.get(
+        topic,
+        f"Candid editorial documentary photograph illustrating {title or 'current industry developments'}, authentic real-world workplace or industrial setting, natural ambient daylight, unposed photojournalistic framing",
+    )
 
     cleaned_prompt = _scrub_slop_phrases(raw_prompt)
     if cleaned_prompt and not is_abstract_cliche and len(cleaned_prompt) > 30:
@@ -238,29 +232,13 @@ def generate_cloudflare_image(prompt: str) -> tuple[bytes, str] | None:
     return cf_coordinator.generate_image(prompt)
 
 
-def huggingface_image(
-    hf_token: str = None,
+def fetch_or_generate_image(
     prompt: str = None,
     title: str = None,
     description: str = None,
     category: list = None,
-    max_rounds: int = 1,
-    wait_seconds: int = 0
 ) -> tuple[bytes, str] | None:
-    """Universal image pipeline prioritizing verified real photographs with Cloudflare AI backup.
-
-    Cascade Priority:
-    1. Real Photography (Wikipedia PageImages + Unsplash + Openverse + Gemini Vision context check)
-    2. Cloudflare Workers AI Account Pool (Grounded photorealistic FLUX / SDXL-Lightning backup)
-    3. None (callers retain their default topic image)
-
-    Returns (image_bytes, content_type) tuple or None.
-    """
-    if prompt is None and hf_token is not None:
-        prompt = hf_token
-        hf_token = None
-
-    # Tier 1: Real photograph retrieval (with Gemini Vision relevance & anti-repetition check)
+    """Retrieve a verified real photograph or fall back to grounded Cloudflare AI generation."""
     use_real_images = os.getenv("USE_REAL_IMAGES", "true").lower() == "true"
     if use_real_images and (title or description or prompt):
         try:
@@ -281,16 +259,34 @@ def huggingface_image(
         prompt=prompt,
         title=title,
         description=description,
-        category=category
+        category=category,
     )
-
     if not effective_prompt:
         return None
 
-    # Tier 2: Cloudflare Workers AI Account Pool (Photorealistic AI Backup)
     cf_img = generate_cloudflare_image(effective_prompt)
     if cf_img:
         return cf_img
 
     logging.info("[ImagePipeline] Real photo and Cloudflare AI unavailable; using default fallback image.")
     return None
+
+
+def huggingface_image(
+    hf_token: str = None,
+    prompt: str = None,
+    title: str = None,
+    description: str = None,
+    category: list = None,
+    max_rounds: int = 1,
+    wait_seconds: int = 0,
+) -> tuple[bytes, str] | None:
+    """Backwards-compatible alias for `fetch_or_generate_image`."""
+    if prompt is None and hf_token is not None:
+        prompt = hf_token
+    return fetch_or_generate_image(
+        prompt=prompt,
+        title=title,
+        description=description,
+        category=category,
+    )

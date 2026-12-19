@@ -11,7 +11,10 @@ uv run python main.py --once
 # Run a targeted category dispatch
 uv run python main.py --once --category="Finance & Markets"
 
-# Start the FastAPI management server (default 0.0.0.0:8000)
+# Start the continuous scheduler + FastAPI management server
+uv run python main.py
+
+# Start the FastAPI management server only (default 0.0.0.0:8000)
 uv run python main.py --server
 ```
 
@@ -22,12 +25,15 @@ Remote CLI management (`tools/cli.py`):
 uv run python tools/cli.py status
 
 # Trigger a remote pipeline run
-uv run python tools/cli.py run --db --email --image
+uv run python tools/cli.py pipeline --with db email image
 
-# Trigger a test push notification
-uv run python tools/cli.py push --title "Test Alert" --post-id "sample-slug"
+# Send a test Firebase push notification
+uv run python tools/cli.py push-test --title "Test Alert" --post-id "sample-slug"
 
-# Rotate the API_SECRET_KEY (requires current X-API-Key + MASTER_PASSWORD)
+# Generate an image via the server endpoint
+uv run python tools/cli.py generate-image --title "Global Bond Market Selloff"
+
+# Rotate API_SECRET_KEY (requires current X-API-Key + MASTER_PASSWORD)
 uv run python tools/cli.py rotate-key --master-password "<MASTER_PASSWORD>"
 ```
 
@@ -41,9 +47,9 @@ All endpoints require `X-API-Key: <API_SECRET_KEY>` or `Authorization: Bearer <A
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/status` | System health, active Gemini model/key, schedule state |
 | `POST` | `/api/v1/pipeline/run` | Trigger research, DB write, email, and image tasks |
-| `POST` | `/api/v1/image/generate` | Generate a single FLUX.1 image and return temp URL / base64 |
+| `POST` | `/api/v1/image/generate` | Retrieve/generate a single image and return temp URL / base64 |
 | `POST` | `/api/v1/push/test` | Send a test Firebase FCM push notification |
-| `POST` | `/api/v1/schedule/reshuffle` | Reshuffle daily run schedule |
+| `POST` | `/api/v1/schedule/reshuffle` | Reshuffle daily daemon schedule slots |
 | `POST` | `/api/v1/cleanup/temp` | Purge temporary files |
 | `POST` | `/api/v1/auth/rotate-key` | Rotate `API_SECRET_KEY` using `MASTER_PASSWORD` |
 
@@ -53,12 +59,13 @@ All endpoints require `X-API-Key: <API_SECRET_KEY>` or `Authorization: Bearer <A
 
 | Secret / Variable | Type | Purpose |
 | :--- | :--- | :--- |
-| `GOOGLE_API_KEY` / `GOOGLE_API_KEYS` | Secret | Gemini AI synthesis & IG captions |
+| `GOOGLE_API_KEY` / `GOOGLE_API_KEYS` | Secret | Gemini AI synthesis, real-photo curation, and IG captions |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Secret | Master libSQL database |
-| `CLOUDFLARE_ACCOUNTS` | Secret | Workers AI image generation (`account_id:token`) |
-| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secret | Cloudflare R2 media uploads |
+| `UNSPLASH_ACCESS_KEY` | Secret | Primary Unsplash real photography search |
+| `CLOUDFLARE_ACCOUNTS` | Secret | Workers AI image generation backup (`account_id:token`) |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secret | Cloudflare R2 media uploads & history persistence |
 | `R2_BUCKET_NAME`, `R2_PUBLIC_URL`, `R2_ENABLED` | Variable | Optional overrides (`newsmacro-media`, `https://cdn.newsmacro.com`, `true`) |
 | `PAT_TOKEN` | Secret | Push baked JSON into `AnamolZ/news-macro` |
 | `FIREBASE_SERVICE_ACCOUNT` | Secret | Mobile FCM push notifications |
-| `IG_USER_ID`, `PAGE_ACCESS_TOKEN` | Secret | Instagram Graph API publishing |
+| `IG_USER_ID`, `PAGE_ACCESS_TOKEN` | Secret | Instagram Graph API publishing (`@thenewsmacro`) |
 | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID` | Secret | Old Vercel deployment pruning |

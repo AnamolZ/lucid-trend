@@ -69,7 +69,6 @@ async def synthesize_audio_async(
 ) -> str:
     """Asynchronously synthesizes an article's narrative into an .m4a audio file and uploads to R2."""
     import edge_tts
-    import io
 
     if not post_id:
         return ""
@@ -182,5 +181,3 @@ def synthesize_audio(post_id: str, title: str, content: str) -> str:
     except Exception as e:
         logging.error(f"[AudioSynthesizer] Synchronous wrapper error: {e}")
         return ""
-
-generate_post_audio = synthesize_audio

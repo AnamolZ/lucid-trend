@@ -18,14 +18,13 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 from engine.root_agent import RootAgentEngine
-from service.data_cleaning.gemini import fast_extract, detect_duplicates
-from service.image_helper.get_image import huggingface_image, cf_coordinator
-from service.tursodb.client import TursoDBService
+from service.data_cleaning.gemini import fast_extract
+from service.image_helper.get_image import fetch_or_generate_image, cf_coordinator
 from service.posts.insert_posts import insert_posts
 from service.emails.notify_subscriber import notify_subscribers
 from service.cleanup.temp_cleaner import ensure_temp_dir, clean_temp_directory, TEMP_DIR
 from service.scheduler.schedule_manager import get_active_schedule, reshuffle_schedule
-from config.model_pool import get_active_model, get_active_key, coordinator
+from config.model_pool import get_active_model, get_active_key
 from config.logging_config import setup_logging
 
 load_dotenv()
@@ -131,10 +130,6 @@ class ImageGenerationRequest(BaseModel):
     prompt: Optional[str] = Field(default=None, description="Image generation prompt for FLUX.1")
     title: Optional[str] = Field(default=None, description="Article title to construct prompt from if prompt omitted")
 
-class EmailTestRequest(BaseModel):
-    """Payload for subscriber email test dispatches."""
-    to_email: Optional[str] = Field(default=None, description="Optional recipient email address")
-
 class PushTestRequest(BaseModel):
     """Payload for mobile push test broadcasts."""
     title: Optional[str] = Field(default="News Macro | Push Notification Test", description="Notification title")
@@ -183,11 +178,9 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
     logging.info("=" * 65)
 
     result = await asyncio.to_thread(
-        huggingface_image,
+        fetch_or_generate_image,
         prompt=prompt,
         title=req.title,
-        max_rounds=1,
-        wait_seconds=0
     )
 
     if not result:
@@ -207,8 +200,6 @@ async def generate_image_endpoint(req: ImageGenerationRequest):
 
     logging.info(f"[API ImageGeneration] Saved temporary image to '{temp_file_path}' ({len(image_bytes):,} bytes).")
 
-    # Convert to base64 data URI for response compatibility
-    import base64
     b64_data = base64.b64encode(image_bytes).decode()
     data_uri = f"data:{content_type};base64,{b64_data}"
 

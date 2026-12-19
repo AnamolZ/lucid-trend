@@ -1,7 +1,9 @@
 """HTML email template generator for editorial subscriber newsletters."""
 
+import html
 import re
 from datetime import datetime
+from urllib.parse import quote
 
 
 def _extract_closing_takeaway(content: str, description: str) -> str:
@@ -48,12 +50,15 @@ def _format_summary_bullet(item: dict) -> str:
     if not first_sentence.endswith("."):
         first_sentence += "."
 
+    first_sentence_escaped = html.escape(first_sentence)
+    short_title_escaped = html.escape(short_title)
+
     return f"""
     <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom: 10px;">
         <tr>
             <td width="18" valign="top" style="font-size: 14px; color: #1a73e8; line-height: 1.5;">&bull;</td>
             <td style="font-size: 13.5px; line-height: 1.55; color: #3c4043;">
-                <strong style="color: #202124; font-weight: 600;">{short_title}:</strong> {first_sentence}
+                <strong style="color: #202124; font-weight: 600;">{short_title_escaped}:</strong> {first_sentence_escaped}
             </td>
         </tr>
     </table>
@@ -62,20 +67,20 @@ def _format_summary_bullet(item: dict) -> str:
 
 def _format_article_html(item: dict, is_last: bool = False) -> str:
     """Transforms article into a clean, Google-styled editorial briefing block with Impact callout."""
-    title = item.get("title", "Technical Update")
+    title = html.escape(item.get("title", "News Update"))
     description = item.get("description", "").strip()
     content = item.get("content", "")
     post_id = item.get("id") or item.get("slug") or ""
-    link = f"https://newsmacro.com/#article-{post_id}" if post_id else "https://newsmacro.com"
+    link = f"https://www.newsmacro.com/#article-{quote(str(post_id), safe='-_')}" if post_id else "https://www.newsmacro.com"
 
     # Extract dynamic takeaway if available from article content
     takeaway = _extract_closing_takeaway(content, description)
 
-    clean_summary = description
+    clean_summary = html.escape(description)
     clean_summary = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", clean_summary)
     clean_summary = re.sub(r"\*(.*?)\*", r"<em>\1</em>", clean_summary)
 
-    clean_takeaway = takeaway
+    clean_takeaway = html.escape(takeaway)
     clean_takeaway = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", clean_takeaway)
     clean_takeaway = re.sub(r"\*(.*?)\*", r"<em>\1</em>", clean_takeaway)
 
@@ -157,7 +162,7 @@ def notify_subscriber_template(header_or_articles, news_content: str = "", user_
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>{header}</title>
+    <title>{html.escape(header)}</title>
     <!--[if mso]>
     <style type="text/css">
         body, table, td, p, h1, h2, h3, span {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important; }}

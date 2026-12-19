@@ -21,7 +21,6 @@ from service.tursodb.client import TursoDBService
 from service.posts.insert_posts import insert_posts
 from service.export.static_baker import bake_static_payloads
 from service.emails.notify_subscriber import notify_subscribers
-from service.instagram.publisher import publish_articles_to_instagram
 from service.cleanup.temp_cleaner import clean_temp_directory
 from config.logging_config import setup_logging
 from config.model_pool import get_active_model, get_active_key, coordinator
@@ -231,17 +230,13 @@ def start_scheduler():
         time.sleep(1)
 
 if __name__ == "__main__":
-    # Start management API server in background thread for live client interactions
-    api_thread = threading.Thread(target=start_api_server, daemon=True)
-    api_thread.start()
-
     # Check for manual category override (e.g. --category=Finance or --category=Geopolitics)
     target_cat = None
-    for arg in sys.argv:
+    for idx, arg in enumerate(sys.argv):
         if arg.startswith("--category="):
             target_cat = arg.split("=", 1)[1].strip()
-        elif arg == "--category" and sys.argv.index(arg) + 1 < len(sys.argv):
-            target_cat = sys.argv[sys.argv.index(arg) + 1].strip()
+        elif arg == "--category" and idx + 1 < len(sys.argv):
+            target_cat = sys.argv[idx + 1].strip()
 
     if "--once" in sys.argv:
         logging.info(f"[CLI] Executing single autonomous publish run (--once flag provided, category={target_cat or 'AUTO'})...")
@@ -255,11 +250,16 @@ if __name__ == "__main__":
                 logging.warning(f"[CLI] Could not write GITHUB_OUTPUT: {gh_err}")
         logging.info(f"[CLI] Autonomous single run completed (published={success}). Exiting.")
         sys.exit(0 if success else 1)
-    elif "--now" in sys.argv or "--run-now" in sys.argv:
+
+    # Start management API server in background thread for continuous/server modes
+    api_thread = threading.Thread(target=start_api_server, daemon=True)
+    api_thread.start()
+
+    if "--now" in sys.argv or "--run-now" in sys.argv:
         logging.info(f"[CLI] Executing immediate on-demand run (--now flag provided, category={target_cat or 'AUTO'})...")
         asyncio.run(run_daily_cycle(target_category=target_cat))
         start_scheduler()
-    elif "--api-only" in sys.argv or "--server-only" in sys.argv:
+    elif any(flag in sys.argv for flag in ("--api-only", "--server-only", "--server")):
         logging.info("[CLI] Running in dedicated API server mode.")
         while True:
             time.sleep(1)

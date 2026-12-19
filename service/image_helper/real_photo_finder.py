@@ -12,18 +12,15 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 from dotenv import load_dotenv
-from google import genai
 from google.genai import types
 from PIL import Image
 
+from config.model_pool import generate_text_with_failover
 from service.storage.r2_client import get_r2_client
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
-
-_DEAD_KEYS: set[str] = set()
-_WORKING_KEY: Optional[str] = None
 
 HISTORY_R2_KEY = "meta/real_image_history.json"
 HISTORY_LIMIT = 30
@@ -88,57 +85,12 @@ def _save_history(entries: List[Dict[str, str]]) -> None:
         pass
 
 
-def _get_gemini_keys() -> List[str]:
-    raw = ",".join(
-        filter(
-            None,
-            [
-                os.getenv("GOOGLE_API_KEYS", ""),
-                os.getenv("GEMINI_API_KEY_POOL", ""),
-                os.getenv("GOOGLE_API_KEY", ""),
-                os.getenv("GEMINI_API_KEY", ""),
-            ],
-        )
-    )
-    keys: List[str] = []
-    for k in raw.split(","):
-        k = k.strip()
-        if k and k not in keys and k not in _DEAD_KEYS:
-            keys.append(k)
-    if _WORKING_KEY and _WORKING_KEY in keys:
-        keys.remove(_WORKING_KEY)
-        keys.insert(0, _WORKING_KEY)
-    return keys
-
-
 def _gemini_generate(
     contents: Any,
     models: tuple[str, ...] = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-flash-latest"),
 ) -> str:
-    global _WORKING_KEY
-    keys = _get_gemini_keys()
-    if not keys:
-        raise RuntimeError("No valid Gemini API keys configured.")
-
-    last_err: Optional[Exception] = None
-    for model in models:
-        for key in list(keys):
-            if key in _DEAD_KEYS:
-                continue
-            try:
-                client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=20000))
-                resp = client.models.generate_content(model=model, contents=contents)
-                text = (resp.text or "").strip()
-                if text:
-                    _WORKING_KEY = key
-                    return text
-            except Exception as exc:
-                last_err = exc
-                msg = str(exc)
-                if any(term in msg for term in ("API_KEY_INVALID", "API key not valid", "403", "PERMISSION_DENIED")):
-                    _DEAD_KEYS.add(key)
-                logger.warning("[RealPhoto] Gemini (%s) attempt failed: %s", model, msg[:140])
-    raise RuntimeError(f"All Gemini attempts failed: {last_err}")
+    """Delegate text/multimodal generation to the shared Gemini failover pool."""
+    return generate_text_with_failover(contents, models=models, timeout_ms=20000)
 
 
 def extract_visual_queries(

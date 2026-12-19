@@ -183,85 +183,15 @@ jobs:
           PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
         run: |
           uv run python -c "import asyncio; from service.export.static_baker import bake_static_payloads; res = asyncio.run(bake_static_payloads(limit=750, feed_limit=56)); print('Baked payloads:', res)"
-          uv run python -c "
-          import asyncio, json, os, tempfile, requests
-          from service.instagram.publisher import create_ig_card, _generate_caption, is_instagram_eligible, is_instagram_fresh, is_duplicate_instagram_post
-          from service.storage.r2_client import get_r2_client
-
-          async def build_ig_card():
-              feed_file = '../news-macro/public/api/feed.json'
-              if not os.path.exists(feed_file):
-                  return
-              with open(feed_file, 'r', encoding='utf-8') as f:
-                  posts = json.load(f).get('posts', [])
-              if not posts:
-                  return
-              marker = os.path.join(tempfile.gettempdir(), 'lucid_last_published_ids.json')
-              published_ids = []
-              if os.path.exists(marker):
-                  with open(marker, 'r', encoding='utf-8') as mf:
-                      published_ids = json.load(mf)
-              p = next((item for item in posts if item.get('id') in published_ids), None) if published_ids else posts[0]
-              if not p:
-                  print('[InstagramPrep] No freshly published post found in feed.json matching this run.')
-                  return
-              pid = p.get('id')
-              if not pid:
-                  return
-              fresh, fresh_reason = is_instagram_fresh(p)
-              if not fresh:
-                  print(f'[InstagramPrep] Skipping stale article {pid}: {fresh_reason}')
-                  return
-              if not is_instagram_eligible(p):
-                  print(f'[InstagramPrep] Skipping non-finance/crypto article: {pid}')
-                  return
-              is_dup, reason = is_duplicate_instagram_post(p)
-              if is_dup:
-                  print(f'[InstagramPrep] Skipping duplicate article {pid}: {reason}')
-                  return
-              local_src = f'../news-macro/public/images/{pid}.jpg'
-              src_url = (p.get('image') or p.get('image_url') or '').strip()
-              tmp_src = f'/tmp/{pid}.jpg'
-              if os.path.exists(local_src):
-                  src = local_src
-              elif src_url.startswith(('http://', 'https://')):
-                  resp = requests.get(src_url, timeout=20)
-                  resp.raise_for_status()
-                  with open(tmp_src, 'wb') as imgf:
-                      imgf.write(resp.content)
-                  src = tmp_src
-              else:
-                  return
-              caption = _generate_caption(p)
-              with open('/tmp/ig_caption.txt', 'w', encoding='utf-8') as cf:
-                  cf.write(caption)
-              first_line = next((l.strip() for l in caption.splitlines() if l.strip()), '')
-              tmp_dst = f'/tmp/{pid}-ig.jpg'
-              create_ig_card(src, tmp_dst, p.get('title', ''), first_line or p.get('description') or p.get('summary') or '')
-              r2 = get_r2_client()
-              if r2 and r2.is_available:
-                  with open(tmp_dst, 'rb') as df:
-                      ig_url = await r2.upload_bytes(df.read(), f'images/{pid}-ig.jpg', content_type='image/jpeg')
-                  with open('/tmp/ig_image_url.txt', 'w', encoding='utf-8') as uf:
-                      uf.write(ig_url)
-                  print('Uploaded IG card to R2:', ig_url)
-              else:
-                  os.makedirs('../news-macro/public/images', exist_ok=True)
-                  dst = f'../news-macro/public/images/{pid}-ig.jpg'
-                  with open(tmp_dst, 'rb') as sf, open(dst, 'wb') as df:
-                      df.write(sf.read())
-                  print('Created local IG card:', dst)
-
-          asyncio.run(build_ig_card())
-          "
+          uv run python -m service.instagram.publisher prep
 
       - name: Deploy Flat CDN Assets to news-macro
         if: steps.check_idempotency.outputs.skip != 'true' && steps.run_pipeline.outputs.published == 'true'
         id: deploy_cdn
         working-directory: news-macro
         run: |
-          git config --global user.name "Anamol"
-          git config --global user.email "anmoldkl971@gmail.com"
+          git config --global user.name "${{ vars.GIT_COMMIT_NAME || 'News Macro Bot' }}"
+          git config --global user.email "${{ vars.GIT_COMMIT_EMAIL || 'noreply@newsmacro.com' }}"
           git add public/api
           [ -d public/images ] && git add public/images || true
           [ -d public/audio ] && git add public/audio || true
@@ -318,41 +248,7 @@ jobs:
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
           R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
         run: |
-          uv run python -c "
-          import json, os, tempfile
-          from service.instagram.publisher import publish_articles_to_instagram
-
-          with open('../news-macro/public/api/feed.json', 'r', encoding='utf-8') as f:
-              posts = json.load(f).get('posts', [])
-          if posts:
-              marker = os.path.join(tempfile.gettempdir(), 'lucid_last_published_ids.json')
-              published_ids = []
-              if os.path.exists(marker):
-                  with open(marker, 'r', encoding='utf-8') as mf:
-                      published_ids = json.load(mf)
-              target = next((item for item in posts if item.get('id') in published_ids), None) if published_ids else posts[0]
-              if not target:
-                  print('[InstagramPublish] Skipped: no freshly published post matching this run.')
-              else:
-                  latest = dict(target)
-                  if os.path.exists('/tmp/ig_caption.txt'):
-                      with open('/tmp/ig_caption.txt', 'r', encoding='utf-8') as cf:
-                          latest['ig_caption'] = cf.read().strip()
-                  pid = latest.get('id')
-                  if os.path.exists('/tmp/ig_image_url.txt'):
-                      with open('/tmp/ig_image_url.txt', 'r', encoding='utf-8') as uf:
-                          latest['image_url'] = uf.read().strip()
-                  elif pid and os.path.exists(f'../news-macro/public/images/{pid}-ig.jpg'):
-                      latest['image_url'] = f'https://www.newsmacro.com/images/{pid}-ig.jpg'
-                  else:
-                      img = (latest.get('image') or latest.get('image_url') or '').strip()
-                      if img.startswith(('http://', 'https://')):
-                          latest['image_url'] = img
-                      elif pid:
-                          latest['image_url'] = f'https://cdn.newsmacro.com/images/{pid}.jpg'
-                  count = publish_articles_to_instagram([latest])
-                  print(f'[InstagramPublish] Published {count} post(s) to Instagram.')
-          "
+          uv run python -m service.instagram.publisher publish
 
       - name: Prune Old Vercel Deployments (Retain Live + 1 Rollback)
         if: steps.deploy_cdn.outputs.has_changes == 'true' && steps.run_pipeline.outputs.published == 'true'

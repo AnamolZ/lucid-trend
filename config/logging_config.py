@@ -9,6 +9,7 @@ class GeminiLogFilter(logging.Filter):
     """Filters noisy transport logs and transforms Gemini status codes into clear alerts."""
 
     def filter(self, record):
+        """Suppress noisy Gemini transport messages and normalize transient error logs."""
         msg = record.getMessage()
 
         # Suppress routine connection and transport noise

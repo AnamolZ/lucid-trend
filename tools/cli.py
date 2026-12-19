@@ -3,9 +3,9 @@
 import os
 import sys
 import re
+import getpass
 import argparse
 import requests
-import json
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -27,13 +27,12 @@ def resolve_api_key(passed_key: str = None) -> str:
             pass
 
     try:
-        import getpass
-        entered = getpass.getpass("ðŸ”‘ Enter Server API Key: ").strip()
+        entered = getpass.getpass("Enter Server API Key: ").strip()
     except (EOFError, KeyboardInterrupt):
         print("\n[ABORTED] Authentication cancelled.")
         sys.exit(1)
     except Exception:
-        entered = input("ðŸ”‘ Enter Server API Key: ").strip()
+        entered = input("Enter Server API Key: ").strip()
 
     if not entered:
         print("\n[AUTHENTICATION ERROR] API key cannot be empty.\n")
@@ -155,7 +154,7 @@ def handle_pipeline(server_url: str, api_key: str, args):
 
     print("Execution Summary:")
     print(f"  - Articles Created  : {data.get('articles_count')}")
-    print(f"  - MongoDB Inserted  : {data.get('database_inserted')}")
+    print(f"  - Database Inserted : {data.get('database_inserted')}")
     print(f"  - Newsletter Sent   : {data.get('email_dispatched')}")
     print(f"  - Images Queued     : {data.get('images_queued')}")
     if reshuffled and isinstance(reshuffled, list):
@@ -204,7 +203,11 @@ def handle_generate_image(server_url: str, api_key: str, args):
     print(f"[PROMPT USED BY MODEL]:\n  -> \"{prompt_used}\"\n")
 
     if download_url:
-        img_resp = requests.get(f"{server_url.rstrip('/')}{download_url}", timeout=30)
+        img_resp = requests.get(
+            f"{server_url.rstrip('/')}{download_url}",
+            headers={"X-API-Key": api_key},
+            timeout=30,
+        )
         if img_resp.status_code == 200:
             with open(output_path, "wb") as f:
                 f.write(img_resp.content)
@@ -287,8 +290,7 @@ def handle_rotate_key(server_url: str, args):
     if not master_pwd:
         if sys.stdin.isatty():
             try:
-                import getpass
-                master_pwd = getpass.getpass("ðŸ”‘ Enter Master Password: ").strip()
+                master_pwd = getpass.getpass("Enter Master Password: ").strip()
             except (EOFError, KeyboardInterrupt):
                 print("\n[ABORTED] Key rotation cancelled.")
                 sys.exit(1)

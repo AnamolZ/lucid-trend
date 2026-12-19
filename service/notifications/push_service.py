@@ -7,9 +7,13 @@ import base64
 import logging
 import urllib.request
 import urllib.error
+import glob
+from pathlib import Path
 from dotenv import load_dotenv
-from config.settings import TEMP_DIR
+from service.cleanup.temp_cleaner import TEMP_DIR as _TEMP_DIR_STR
 from config.constants import AUTHORS_BY_CATEGORY
+
+TEMP_DIR = Path(_TEMP_DIR_STR)
 
 load_dotenv()
 
@@ -73,10 +77,9 @@ def init_firebase() -> bool:
 
         candidates.extend([
             os.path.join(base_dir, "firebase-service-account.json"),
-            os.path.join(base_dir, "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
             os.path.join(os.getcwd(), "firebase-service-account.json"),
-            os.path.join(base_dir, "..", "news-macro", "api", "newsmacro-firebase-adminsdk-fbsvc-297b860de4.json"),
         ])
+        candidates.extend(sorted(glob.glob(os.path.join(base_dir, "*firebase-adminsdk*.json"))))
 
         key_path = next((p for p in candidates if os.path.exists(p)), None)
         if key_path:
@@ -324,5 +327,11 @@ def send_new_dispatch_receipt_push() -> int:
 
 
 def send_latest_dispatches_push(limit: int = 2) -> int:
-    """Broadcasts push notification strictly for unnotified dispatches."""
-    return send_new_dispatch_receipt_push()
+    """Broadcasts push notifications for up to `limit` unnotified dispatches."""
+    sent = 0
+    for _ in range(max(1, limit)):
+        count = send_new_dispatch_receipt_push()
+        if count <= 0:
+            break
+        sent += count
+    return sent

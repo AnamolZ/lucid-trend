@@ -1,106 +1,35 @@
 """Pure Turso article persistence pipeline with server-side audio and static edge payload generation."""
 
+import asyncio
 import json
 import os
 import sys
+import hashlib
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from service.tursodb.client import TursoDBService
 from service.audio.synthesizer import synthesize_audio
 from service.export.static_baker import bake_static_payloads, extract_and_upload_image
-from config.constants import AUTHORS_BY_CATEGORY, get_author_for_category, DEVELOPER_AUTHOR
+from config.constants import (
+    DEVELOPER_AUTHOR,
+    TOPIC_FALLBACK_POOLS,
+    get_author_for_category,
+    match_article_topic,
+)
 
 _fallback_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="AsyncWorker")
-
-import re
-import hashlib
-import threading
-
-TOPIC_FALLBACK_POOLS = {
-    "crypto": [
-        "https://images.unsplash.com/photo-1621416894569-0f39ed31d247?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1639762681485-074b7f938ba0?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1621504450181-5d356f61d307?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "finance": [
-        "https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "geopolitics": [
-        "https://images.unsplash.com/photo-1541872703-74c5e44368f9?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1526778548025-fa2f459cd5c1?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "quantum": [
-        "https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1507668077129-56e32842fceb?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "robotics": [
-        "https://images.unsplash.com/photo-1485827404703-89b55fcc595e?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1561557944-6e7860d1a7eb?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1531746790731-6c087fecd65a?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "chips": [
-        "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "cloud": [
-        "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1544197150-b99a580bb7a8?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "software": [
-        "https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1461749280684-dccba630e2f6?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "security": [
-        "https://images.unsplash.com/photo-1563986768609-322da13575f3?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1510511459019-5dda7724fd87?auto=format&fit=crop&w=1200&q=80",
-    ],
-    "general": [
-        "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=1200&q=80",
-        "https://images.unsplash.com/photo-1525547719571-a2d4ac8945e2?auto=format&fit=crop&w=1200&q=80",
-    ]
-}
-
-AUTHORS = list(AUTHORS_BY_CATEGORY.values())
-AUTHOR = AUTHORS_BY_CATEGORY["Finance & Markets"]
-
 _image_synthesis_lock = threading.Lock()
 
 
 def get_topic_fallback_image(title: str = "", description: str = "", category: list = None, post_id: str = "") -> str:
     """Deterministically returns a unique, topic-relevant high-resolution image for every article."""
-    corpus = f"{title or ''} {description or ''} {' '.join(category) if isinstance(category, list) else ''}".lower()
+    corpus = f"{title or ''} {description or ''} {' '.join(category) if isinstance(category, list) else ''}"
+    topic = match_article_topic(corpus)
+    pool = TOPIC_FALLBACK_POOLS.get(topic, TOPIC_FALLBACK_POOLS["general"])
 
-    if any(k in corpus for k in ["bitcoin", "crypto", "ethereum", "blockchain", "solana", "stablecoin", "usdc", "usdt", "defi"]):
-        pool = TOPIC_FALLBACK_POOLS["crypto"]
-    elif any(k in corpus for k in ["swift", "banking", "treasury", "settlement", "liquidity", "forex", "etf", "capital", "inflation", "bond", "yield", "fed"]):
-        pool = TOPIC_FALLBACK_POOLS["finance"]
-    elif any(k in corpus for k in ["geopolitics", "diplomacy", "treaty", "sanctions", "sovereignty", "nato", "summit"]):
-        pool = TOPIC_FALLBACK_POOLS["geopolitics"]
-    elif any(k in corpus for k in ["quantum", "qubit", "cryostat", "superconductor"]):
-        pool = TOPIC_FALLBACK_POOLS["quantum"]
-    elif any(k in corpus for k in ["robot", "humanoid", "actuator", "drone", "embodied"]):
-        pool = TOPIC_FALLBACK_POOLS["robotics"]
-    elif any(k in corpus for k in ["chip", "semiconductor", "dram", "wafer", "nanostack", "gpu", "tpu", "hardware", "silicon"]):
-        pool = TOPIC_FALLBACK_POOLS["chips"]
-    elif any(k in corpus for k in ["cloud", "datacenter", "server", "cluster", "kubernetes"]):
-        pool = TOPIC_FALLBACK_POOLS["cloud"]
-    elif any(k in corpus for k in ["security", "vulnerability", "hack", "cyber", "malware", "firewall"]):
-        pool = TOPIC_FALLBACK_POOLS["security"]
-    elif bool(re.search(r'\b(code|developer|ide|compiler|rust|python|software|api)\b', corpus)):
-        pool = TOPIC_FALLBACK_POOLS["software"]
-    else:
-        pool = TOPIC_FALLBACK_POOLS["general"]
-
-    # Use hash of post_id / title so every unique post deterministically gets its own distinct photo
     key = post_id or title or "newsmacro-default"
     idx = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16) % len(pool)
     return pool[idx]
@@ -128,17 +57,12 @@ def _dispatch_visual_and_audio_task(post_id: str, prompt: str, title: str, descr
                 img_bytes, content_type = image_result
                 r2_client = get_r2_client()
                 if r2_client and r2_client.is_available:
-                    import asyncio
                     async def upload_image():
                         b64_data = base64.b64encode(img_bytes).decode('utf-8')
                         data_uri = f"data:{content_type};base64,{b64_data}"
                         return await extract_and_upload_image(post_id, data_uri, r2_client, is_thumbnail=False)
 
-                    loop = asyncio.new_event_loop()
-                    try:
-                        static_image_url = loop.run_until_complete(upload_image())
-                    finally:
-                        loop.close()
+                    static_image_url = asyncio.run(upload_image())
 
                     if static_image_url:
                         turso = TursoDBService()
@@ -171,12 +95,7 @@ def _dispatch_visual_and_audio_task(post_id: str, prompt: str, title: str, descr
     # Re-bake static JSON payloads for standalone/daemon runs (CI runs dedicated bake step right after)
     if not os.getenv("GITHUB_ACTIONS"):
         try:
-            import asyncio
-            loop = asyncio.new_event_loop()
-            try:
-                loop.run_until_complete(bake_static_payloads())
-            finally:
-                loop.close()
+            asyncio.run(bake_static_payloads())
         except Exception as bake_err:
             logging.warning(f"[Worker] Post-generation static bake error: {bake_err}")
 
@@ -240,35 +159,20 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
 
     # Dispatch generation (Visuals + Audio Narration)
     futures = []
-    is_standalone_cli = "--once" in sys.argv or "--now" in sys.argv
-    use_celery = bool(os.getenv("CELERY_BROKER_URL")) and not os.getenv("GITHUB_ACTIONS") and not is_standalone_cli
-
     for item in prepared_documents:
         post_id = item.get("id")
-        image_prompt = item.get("image_prompt")
-        title = item.get("title")
-        description = item.get("description")
-        category = item.get("category")
-        content = item.get("content")
-
         if not post_id:
             continue
 
-        if with_image and use_celery:
-            try:
-                from service.tasks.tasks import generate_and_update_image_task
-                generate_and_update_image_task.delay(post_id, image_prompt, title, description, category)
-                logging.info(f"[InsertPosts] Queued Celery image task for post '{post_id}'.")
-            except Exception:
-                futures.append(_fallback_executor.submit(
-                    _dispatch_visual_and_audio_task,
-                    post_id, image_prompt, title, description, category, content
-                ))
-        else:
-            futures.append(_fallback_executor.submit(
-                _dispatch_visual_and_audio_task,
-                post_id, image_prompt if with_image else None, title, description, category, content
-            ))
+        futures.append(_fallback_executor.submit(
+            _dispatch_visual_and_audio_task,
+            post_id,
+            item.get("image_prompt") if with_image else None,
+            item.get("title"),
+            item.get("description"),
+            item.get("category"),
+            item.get("content"),
+        ))
 
     # In GitHub Actions or single-run CLI mode, wait for asset tasks to finish before continuing
     if futures and (os.getenv("GITHUB_ACTIONS") or "--once" in sys.argv):
@@ -282,12 +186,7 @@ def insert_posts(data_or_path, model=None, with_image: bool = True) -> list:
     # Initial Static Payload Bake (only if not already baked by awaited worker tasks)
     if not (futures and (os.getenv("GITHUB_ACTIONS") or "--once" in sys.argv)):
         try:
-            import asyncio
-            loop = asyncio.new_event_loop()
-            try:
-                loop.run_until_complete(bake_static_payloads())
-            finally:
-                loop.close()
+            asyncio.run(bake_static_payloads())
         except Exception as bake_err:
             logging.warning(f"[InsertPosts] Initial static bake warning: {bake_err}")
 

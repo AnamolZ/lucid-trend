@@ -1,10 +1,11 @@
+"""Vercel deployment retention cleaner keeping active production + rollback builds."""
+
 import os
 import time
 import requests
 
-# Vercel Credentials (reads from environment variables if present, e.g. in GitHub Actions)
 VERCEL_TOKEN = os.environ.get("VERCEL_TOKEN")
-PROJECT_ID = os.environ.get("PROJECT_ID", os.environ.get("VERCEL_PROJECT_ID", "prj_MYQrtebnpkCeBCQbud3CmA5yLJyW"))
+PROJECT_ID = os.environ.get("PROJECT_ID") or os.environ.get("VERCEL_PROJECT_ID")
 
 # Number of latest successful production deployments to keep (1 = active only, 2 = active + 1 rollback backup)
 KEEP_PRODUCTION_COUNT = int(os.environ.get("KEEP_PRODUCTION_COUNT", 2))
@@ -161,8 +162,9 @@ def wait_for_in_progress_builds(project_id, headers, max_wait_seconds=60):
         break
 
 def main():
-    if not VERCEL_TOKEN:
-        print("\n[ERROR] VERCEL_TOKEN environment variable is not set! Please configure it in your GitHub Secrets or environment.")
+    """Verify credentials and prune obsolete Vercel deployments while keeping rollback history."""
+    if not VERCEL_TOKEN or not PROJECT_ID:
+        print("\n[ERROR] VERCEL_TOKEN or VERCEL_PROJECT_ID environment variable is not set! Aborting cleanup.")
         return
 
     print("="*60)

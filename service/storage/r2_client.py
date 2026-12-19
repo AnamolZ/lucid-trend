@@ -9,7 +9,7 @@ import concurrent.futures
 import os
 import logging
 import mimetypes
-from typing import Optional, BinaryIO, Tuple
+from typing import Optional, BinaryIO
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -74,6 +74,7 @@ class R2Client:
         return cls._instance
 
     def __init__(self):
+        """Initialize singleton R2 configuration and aioboto3 session."""
         if self._config is None:
             self._config = R2Config.from_env()
             self._session = aioboto3.Session()
@@ -81,6 +82,7 @@ class R2Client:
 
     @property
     def config(self) -> R2Config:
+        """Return active R2 configuration."""
         return self._config
 
     @property
@@ -207,42 +209,6 @@ class R2Client:
 
         except Exception as e:
             logger.error(f"[R2Client] Upload failed for {key}: {e}")
-            raise
-
-    async def upload_fileobj(
-        self,
-        fileobj: BinaryIO,
-        key: str,
-        content_type: Optional[str] = None,
-        metadata: Optional[dict] = None,
-        cache_control: str = "public, max-age=31536000, immutable",
-    ) -> str:
-        """Upload a file-like object to R2 and return public URL."""
-        if not self.is_available:
-            raise RuntimeError("R2 client not available. Check configuration.")
-
-        if content_type is None:
-            content_type = self._guess_content_type(key)
-
-        extra_args = {"ContentType": content_type, "CacheControl": cache_control}
-        if metadata:
-            extra_args["Metadata"] = metadata
-
-        try:
-            async with self._client() as client:
-                await client.upload_fileobj(
-                    Fileobj=fileobj,
-                    Bucket=self._config.bucket_name,
-                    Key=key,
-                    ExtraArgs=extra_args,
-                )
-
-            public_url = self._build_public_url(key)
-            logger.info(f"[R2Client] Uploaded fileobj to {key} ({content_type}) -> {public_url}")
-            return public_url
-
-        except Exception as e:
-            logger.error(f"[R2Client] Upload fileobj failed for {key}: {e}")
             raise
 
     async def delete_object(self, key: str) -> bool:

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from service.tursodb.client import TursoDBService
 from config.constants import AUTHORS_BY_CATEGORY, get_author_for_category, DEVELOPER_AUTHOR
-from service.storage.r2_client import get_r2_client, image_key, thumbnail_key, audio_key, shorts_image_key
+from service.storage.r2_client import get_r2_client, image_key, shorts_image_key
 
 def calculate_reading_time(content: str) -> str:
     """Estimate reading time in minutes from word count."""
@@ -144,9 +144,6 @@ async def _save_image_locally(
     target_dirs: list,
 ) -> str:
     """Fallback: Save image variants to local filesystem."""
-    from PIL import Image
-    import io
-
     filename = f"{post_id}.{ext}"
     webp_filename = f"{post_id}.webp"
     shorts_filename = f"{post_id}_shorts.jpg"

@@ -1,10 +1,8 @@
 """Data extraction and duplicate detection services with zero-token local processing."""
 
 import json
-import time
 import re
 import logging
-from difflib import SequenceMatcher
 from config.constants import ANTI_CLICHE_WORDS
 
 def _clean_json_syntax(text: str) -> str:
@@ -73,23 +71,7 @@ def fast_extract(raw: str, model=None) -> list:
     return extract_with_llm(raw, model)
 
 def extract_with_llm(raw: str, model=None) -> list:
-    """Fallback LLM extractor for malformed agent outputs, self-initializing Gemini if model is None."""
-    if model is None:
-        try:
-            import google.generativeai as genai
-            from config.model_pool import get_active_model, get_active_key
-            active_model = get_active_model()
-            active_key = get_active_key()
-            if active_key:
-                genai.configure(api_key=active_key)
-                model = genai.GenerativeModel(active_model)
-        except Exception as init_err:
-            logging.error(f"[Extraction] Failed to auto-initialize fallback Gemini model: {init_err}")
-            return []
-
-    if not model:
-        return []
-
+    """Fallback LLM extractor for malformed agent outputs using `google-genai` failover."""
     prompt = f"""
         Extract news/article data from the raw text into a valid JSON array:
         [
@@ -107,8 +89,18 @@ def extract_with_llm(raw: str, model=None) -> list:
         {raw}
     """
     try:
-        response = model.generate_content(prompt, generation_config={"response_mime_type": "application/json"})
-        parsed = json.loads(response.text)
+        if model is not None and hasattr(model, "generate_content"):
+            response = model.generate_content(prompt, generation_config={"response_mime_type": "application/json"})
+            parsed = json.loads(response.text)
+            return parsed if isinstance(parsed, list) else []
+
+        from config.model_pool import generate_text_with_failover
+
+        text = generate_text_with_failover(
+            prompt,
+            config={"response_mime_type": "application/json"},
+        )
+        parsed = json.loads(text)
         return parsed if isinstance(parsed, list) else []
     except Exception as e:
         logging.error(f"[Extraction] Fallback LLM extraction failed: {e}")
@@ -273,7 +265,7 @@ def local_detect_duplicates(posts: list, model=None, similarity_threshold: float
 
     for post in posts:
         post_id = post.get("id")
-        mongo_id = post.get("_id")
+        legacy_row_id = post.get("_id")
         title = post.get("title", "").strip()
 
         if not post_id or not title:
@@ -293,7 +285,7 @@ def local_detect_duplicates(posts: list, model=None, similarity_threshold: float
                 break
 
         if is_dup:
-            duplicate_ids.append(mongo_id if mongo_id else post_id)
+            duplicate_ids.append(legacy_row_id if legacy_row_id else post_id)
         else:
             seen.append(post)
 
