@@ -326,6 +326,18 @@ class R2Client:
             logger.error(f"[R2Client] Presigned URL generation failed for {key}: {e}")
             raise
 
+    async def download_bytes(self, key: str) -> Optional[bytes]:
+        """Download object bytes from R2, returning None if not found."""
+        if not self.is_available:
+            return None
+        try:
+            async with self._client() as client:
+                resp = await client.get_object(Bucket=self._config.bucket_name, Key=key)
+                async with resp["Body"] as stream:
+                    return await stream.read()
+        except Exception:
+            return None
+
     async def object_exists(self, key: str) -> bool:
         """Check if an object exists in R2."""
         if not self.is_available:

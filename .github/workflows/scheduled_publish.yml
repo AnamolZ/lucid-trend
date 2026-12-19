@@ -151,6 +151,7 @@ jobs:
           R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'newsmacro-media' }}
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
           R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           SKIP_PUSH_NOTIFICATIONS: "1"
           TZ: Asia/Kathmandu
         run: |

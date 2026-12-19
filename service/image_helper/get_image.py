@@ -1,9 +1,7 @@
-"""Unified high-precision image synthesis client with multi-provider cascade:
-1. Cloudflare Workers AI Account Pool (Multi-account rotation with FLUX and SDXL-Lightning)
-2. Hugging Face Inference API (black-forest-labs/FLUX.1-schnell key pool)
-3. Pollinations.ai FLUX (High-Res 16:9 Zero-Auth Infinite Online Fallback)
-
-Includes automated prompt grounding to guarantee photorealistic, post-specific scenes.
+"""Unified high-precision image pipeline:
+1. Verified Real Photography (Wikipedia PageImages + Unsplash + Openverse with Gemini Vision context gate)
+2. Photorealistic AI Backup (Cloudflare Workers AI FLUX / SDXL-Lightning)
+3. Photorealistic AI Online Fallback (Pollinations.ai FLUX)
 """
 
 import io
@@ -293,17 +291,35 @@ def huggingface_image(
     max_rounds: int = 1,
     wait_seconds: int = 0
 ) -> tuple[bytes, str] | None:
-    """Universal online image generation entry point with story grounding and Cloudflare AI pool.
+    """Universal image pipeline prioritizing verified real photographs with photorealistic AI backup.
 
     Cascade Priority:
-    1. Cloudflare Workers AI Account Pool (Multi-account rotation with FLUX and SDXL-Lightning)
-    2. Pollinations.ai FLUX (High-Res 16:9 Zero-Auth Infinite Online Fallback)
+    1. Real Photography (Wikipedia PageImages + Unsplash + Openverse + Gemini Vision context check)
+    2. Cloudflare Workers AI Account Pool (Grounded photorealistic FLUX / SDXL-Lightning backup)
+    3. Pollinations.ai FLUX (Grounded photorealistic online AI backup)
 
     Returns (image_bytes, content_type) tuple or None.
     """
     if prompt is None and hf_token is not None:
         prompt = hf_token
         hf_token = None
+
+    # Tier 1: Real photograph retrieval (with Gemini Vision relevance & anti-repetition check)
+    use_real_images = os.getenv("USE_REAL_IMAGES", "true").lower() == "true"
+    if use_real_images and (title or description or prompt):
+        try:
+            from service.image_helper.real_photo_finder import fetch_real_photo
+
+            real_img = fetch_real_photo(
+                title=title or "",
+                description=description or prompt or "",
+                category=category,
+            )
+            if real_img:
+                return real_img
+            logging.info("[ImagePipeline] No relevant real photo found; falling back to photorealistic AI generation.")
+        except Exception as real_err:
+            logging.warning(f"[ImagePipeline] Real photo lookup failed ({real_err}); falling back to AI generation.")
 
     effective_prompt = build_grounded_flux_prompt(
         prompt=prompt,
@@ -315,12 +331,12 @@ def huggingface_image(
     if not effective_prompt:
         return None
 
-    # Tier 1: Cloudflare Workers AI Account Pool (Cycles through all accounts)
+    # Tier 2: Cloudflare Workers AI Account Pool (Photorealistic AI Backup)
     cf_img = generate_cloudflare_image(effective_prompt)
     if cf_img:
         return cf_img
 
-    # Tier 2: Pollinations.ai FLUX Online Fallback (Infinite, 100% online AI)
+    # Tier 3: Pollinations.ai FLUX Online Backup (Photorealistic AI Backup)
     fallback_img = generate_pollinations_image(effective_prompt)
     if fallback_img:
         return fallback_img
