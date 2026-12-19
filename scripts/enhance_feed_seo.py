@@ -37,19 +37,26 @@ def generate_slug(title):
     return title.lower().replace(' ', '-').replace('--', '-').strip('-')
 
 def extract_keywords(title, description, tags, category, max_keywords=10):
-    """Extract keywords from content."""
-    keywords = set()
+    """Extract keywords from content in deterministic order."""
+    keywords = []
+    seen = set()
+
+    def _add_kw(val):
+        val = val.strip()
+        if val and val not in seen:
+            seen.add(val)
+            keywords.append(val)
 
     # Add tags
     if tags and isinstance(tags, list):
         for tag in tags:
-            keywords.add(tag.replace('-', ' '))
+            _add_kw(str(tag).replace('-', ' '))
 
     # Add category terms
     if category:
         cats = category if isinstance(category, list) else [category]
         for c in cats:
-            keywords.add(str(c).replace('&', 'and'))
+            _add_kw(str(c).replace('&', 'and'))
 
     # Extract meaningful words from title
     stopwords = {'the', 'and', 'for', 'with', 'from', 'this', 'that', 'will',
@@ -65,9 +72,9 @@ def extract_keywords(title, description, tags, category, max_keywords=10):
                 # Remove punctuation
                 clean_w = ''.join(e for e in w if e.isalnum())
                 if clean_w:
-                    keywords.add(clean_w)
+                    _add_kw(clean_w)
 
-    return list(keywords)[:max_keywords]
+    return keywords[:max_keywords]
 
 def generate_article_jsonld(post):
     """Generate JSON-LD structured data for Article."""

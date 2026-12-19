@@ -5,9 +5,11 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 import os
 import sys
+import json
 import time
 import asyncio
 import logging
+import tempfile
 import schedule
 import threading
 import uvicorn
@@ -150,6 +152,15 @@ async def run_pipeline(target_category: str = None) -> bool:
             logging.warning("[Pipeline] No articles inserted into database. Signalling retry.")
             return False
 
+        # Record IDs published in this run so CI steps only process freshly created dispatches
+        try:
+            marker_path = os.path.join(tempfile.gettempdir(), "lucid_last_published_ids.json")
+            published_ids = [str(a.get("id") or "") for a in articles if a.get("id")]
+            with open(marker_path, "w", encoding="utf-8") as mf:
+                json.dump(published_ids, mf)
+        except Exception as marker_err:
+            logging.debug(f"[Pipeline] Could not write published marker file: {marker_err}")
+
         await safe_execute("NotifySubscribers", notify_subscribers, articles)
 
         # Post-Insert Duplicate Detection: Safety net only (should rarely trigger after pre-insert filtering)
@@ -234,9 +245,16 @@ if __name__ == "__main__":
 
     if "--once" in sys.argv:
         logging.info(f"[CLI] Executing single autonomous publish run (--once flag provided, category={target_cat or 'AUTO'})...")
-        asyncio.run(run_daily_cycle(target_category=target_cat))
-        logging.info("[CLI] Autonomous single run completed. Exiting.")
-        sys.exit(0)
+        success = asyncio.run(run_daily_cycle(target_category=target_cat))
+        gh_out = os.getenv("GITHUB_OUTPUT")
+        if gh_out:
+            try:
+                with open(gh_out, "a", encoding="utf-8") as gf:
+                    gf.write(f"published={'true' if success else 'false'}\n")
+            except Exception as gh_err:
+                logging.warning(f"[CLI] Could not write GITHUB_OUTPUT: {gh_err}")
+        logging.info(f"[CLI] Autonomous single run completed (published={success}). Exiting.")
+        sys.exit(0 if success else 1)
     elif "--now" in sys.argv or "--run-now" in sys.argv:
         logging.info(f"[CLI] Executing immediate on-demand run (--now flag provided, category={target_cat or 'AUTO'})...")
         asyncio.run(run_daily_cycle(target_category=target_cat))

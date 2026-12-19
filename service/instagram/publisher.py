@@ -166,7 +166,7 @@ def _generate_caption(article: Dict[str, Any]) -> str:
         try:
             client = genai.Client(api_key=api_key)
             response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
+                model="gemini-flash-lite-latest",
                 contents=prompt,
                 config={"max_output_tokens": 350, "temperature": 0.7},
             )
@@ -287,6 +287,28 @@ def is_instagram_eligible(article: Dict[str, Any]) -> bool:
     return any(kw in cat_text for kw in ALLOWED_IG_KEYWORDS)
 
 
+def is_instagram_fresh(article: Dict[str, Any], max_age_hours: Optional[float] = None) -> Tuple[bool, str]:
+    """Return (True, '') if the article is fresh enough to auto-publish to Instagram."""
+    if max_age_hours is None:
+        try:
+            max_age_hours = float(os.getenv("MAX_IG_ARTICLE_AGE_HOURS", "24"))
+        except Exception:
+            max_age_hours = 24.0
+    pub_raw = str(article.get("published_at") or article.get("created_at") or "").strip()
+    if not pub_raw:
+        return True, ""
+    try:
+        pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00"))
+        if pub_dt.tzinfo is None:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        age_hours = (datetime.now(timezone.utc) - pub_dt).total_seconds() / 3600.0
+        if age_hours > max_age_hours:
+            return False, f"stale article ({age_hours:.1f}h old > {max_age_hours:.0f}h limit)"
+    except Exception:
+        pass
+    return True, ""
+
+
 def _norm_text(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
@@ -315,10 +337,11 @@ def _load_ig_history() -> List[Dict[str, str]]:
     return []
 
 
-def _save_ig_history(entries: List[Dict[str, str]]) -> None:
+def _save_ig_history(entries: List[Dict[str, str]]) -> bool:
     """Persist trimmed Instagram publish history to R2 (and local fallback)."""
     trimmed = entries[-IG_HISTORY_LIMIT:]
     payload = json.dumps(trimmed, ensure_ascii=False, indent=2).encode("utf-8")
+    r2_saved = False
     try:
         r2 = get_r2_client()
         if r2 and r2.is_available:
@@ -328,19 +351,21 @@ def _save_ig_history(entries: List[Dict[str, str]]) -> None:
                 content_type="application/json",
                 cache_control="no-cache",
             )
-            return
+            r2_saved = True
+            logging.info("[InstagramPublish] Saved %d record(s) to R2 key %s", len(trimmed), IG_HISTORY_R2_KEY)
     except Exception as exc:
-        logging.warning("[InstagramPublish] Failed saving R2 IG history: %s", exc)
+        logging.error("[InstagramPublish] Failed saving R2 IG history: %s", exc)
 
     try:
         os.makedirs(os.path.dirname(IG_LOCAL_HISTORY_PATH), exist_ok=True)
         with open(IG_LOCAL_HISTORY_PATH, "wb") as f:
             f.write(payload)
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.debug("[InstagramPublish] Failed saving local IG history: %s", exc)
+    return r2_saved
 
 
-def _fetch_recent_ig_media(ig_user_id: str, access_token: str, limit: int = 15) -> List[Dict[str, str]]:
+def _fetch_recent_ig_media(ig_user_id: str, access_token: str, limit: int = 30) -> List[Dict[str, str]]:
     """Query recent captions on the live Instagram account as an upstream safety net."""
     if not ig_user_id or not access_token:
         return []
@@ -383,10 +408,13 @@ def is_duplicate_instagram_post(
             return True, f"exact headline match ('{rec_title}')"
         if are_articles_semantic_duplicates(probe_doc, {"title": rec_title, "description": rec.get("description", "")}):
             return True, f"semantic duplicate of recent IG post ('{rec_title}')"
+        rec_cap = str(rec.get("caption_first_line") or "").strip()
+        if rec_cap and (are_articles_semantic_duplicates(probe_doc, {"title": rec_cap, "description": rec.get("description", "")}) or (desc and _norm_text(rec_cap) in _norm_text(desc))):
+            return True, f"caption match with recent IG post ('{rec_title}')"
 
     uid = ig_user_id or os.getenv("IG_USER_ID") or os.getenv("INSTAGRAM_ACCOUNT_ID")
     tok = access_token or os.getenv("PAGE_ACCESS_TOKEN") or os.getenv("INSTAGRAM_ACCESS_TOKEN")
-    recent_live = live_media if live_media is not None else _fetch_recent_ig_media(uid, tok, limit=15)
+    recent_live = live_media if live_media is not None else _fetch_recent_ig_media(uid, tok, limit=30)
     for item in recent_live:
         caption = (item.get("caption") or "").strip()
         if not caption:
@@ -426,12 +454,17 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
         return 0
 
     history = _load_ig_history()
-    live_media = _fetch_recent_ig_media(ig_user_id, access_token, limit=15)
+    live_media = _fetch_recent_ig_media(ig_user_id, access_token, limit=30)
 
     logging.info("[InstagramPublish] Waiting for CDN deployment to serve new images...")
 
     published_count = 0
     for article in filtered_articles:
+        fresh, fresh_reason = is_instagram_fresh(article)
+        if not fresh:
+            logging.info("[InstagramPublish] Skipping stale Instagram post '%s': %s", article.get("title"), fresh_reason)
+            continue
+
         is_dup, reason = is_duplicate_instagram_post(
             article,
             ig_user_id=ig_user_id,
@@ -463,10 +496,12 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             ig_media_id = _publish_single_post(ig_user_id, access_token, image_url, caption)
             logging.info("[InstagramPublish] Published to Instagram (media_id=%s): %s", ig_media_id, article.get("title"))
             published_count += 1
+            cap_lines = [l.strip() for l in caption.splitlines() if l.strip() and not l.strip().startswith("#")]
             entry = {
                 "id": str(article.get("id") or article.get("slug") or ""),
                 "title": (article.get("title") or "")[:200],
                 "description": (article.get("description") or article.get("excerpt") or "")[:400],
+                "caption_first_line": (cap_lines[0] if cap_lines else "")[:300],
                 "ig_media_id": str(ig_media_id or ""),
                 "published_at": datetime.now(timezone.utc).isoformat(),
             }

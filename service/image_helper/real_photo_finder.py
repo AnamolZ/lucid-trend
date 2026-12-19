@@ -113,7 +113,7 @@ def _get_gemini_keys() -> List[str]:
 
 def _gemini_generate(
     contents: Any,
-    models: tuple[str, ...] = ("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash-lite"),
+    models: tuple[str, ...] = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-flash-latest"),
 ) -> str:
     global _WORKING_KEY
     keys = _get_gemini_keys()
@@ -135,7 +135,7 @@ def _gemini_generate(
             except Exception as exc:
                 last_err = exc
                 msg = str(exc)
-                if "API_KEY_INVALID" in msg or "403" in msg or "PERMISSION_DENIED" in msg:
+                if any(term in msg for term in ("API_KEY_INVALID", "API key not valid", "403", "PERMISSION_DENIED")):
                     _DEAD_KEYS.add(key)
                 logger.warning("[RealPhoto] Gemini (%s) attempt failed: %s", model, msg[:140])
     raise RuntimeError(f"All Gemini attempts failed: {last_err}")

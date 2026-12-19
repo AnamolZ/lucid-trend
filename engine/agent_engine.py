@@ -1,6 +1,7 @@
 """Agent execution engine with automatic session runner and cascading failover handling."""
 
 import os
+import time
 import asyncio
 import logging
 import random
@@ -27,10 +28,10 @@ class AgentEngine:
         self.agent_name = agent_name
 
         # Configurable retry ceiling across all key rotations and model pool tiers
-        self.max_attempts = int(os.getenv("MAX_AGENT_ATTEMPTS", "4"))
+        self.max_attempts = int(os.getenv("MAX_AGENT_ATTEMPTS", "8"))
 
         # Configurable per-attempt timeout with bounded cap for predictable worst-case runtime
-        self.per_attempt_timeout = float(os.getenv("AGENT_PER_ATTEMPT_TIMEOUT", "30"))
+        self.per_attempt_timeout = float(os.getenv("AGENT_PER_ATTEMPT_TIMEOUT", "35"))
 
         # Backoff pacing between retries (seconds): base * (attempt-1) + jitter
         self.backoff_base = float(os.getenv("AGENT_BACKOFF_BASE", "1.0"))
@@ -159,6 +160,8 @@ class AgentEngine:
                 if any(code in err_str for code in ["429", "ResourceExhausted", "503", "500", "404", "403", "401", "400", "PERMISSION_DENIED", "UNAUTHENTICATED", "API_KEY_INVALID"]):
                     if "429" in err_str or "ResourceExhausted" in err_str:
                         reason = "429 Rate Limit"
+                    elif "404" in err_str or "NOT_FOUND" in err_str:
+                        reason = "404 Not Found"
                     elif "401" in err_str or "UNAUTHENTICATED" in err_str or "API_KEY_INVALID" in err_str:
                         reason = "401 Unauthorized"
                     elif "403" in err_str or "PERMISSION_DENIED" in err_str:
