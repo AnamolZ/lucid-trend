@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
 import io
 import json
 import logging
@@ -40,24 +38,12 @@ _UNSAFE_WIKI_TERMS = (
 )
 
 
-def _run_coro(coro):
-    """Run an async coroutine safely whether or not an event loop is already running."""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop and loop.is_running():
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(asyncio.run, coro).result(timeout=20)
-    return asyncio.run(coro)
-
-
 def _load_history() -> List[Dict[str, str]]:
     """Load recent real-photo history from R2 (with local file fallback) to prevent repeat imagery."""
     try:
         r2 = get_r2_client()
         if r2 and r2.is_available:
-            raw = _run_coro(r2.download_bytes(HISTORY_R2_KEY))
+            raw = r2.download_bytes_sync(HISTORY_R2_KEY)
             if raw:
                 parsed = json.loads(raw.decode("utf-8"))
                 if isinstance(parsed, list):
@@ -84,13 +70,11 @@ def _save_history(entries: List[Dict[str, str]]) -> None:
     try:
         r2 = get_r2_client()
         if r2 and r2.is_available:
-            _run_coro(
-                r2.upload_bytes(
-                    payload,
-                    HISTORY_R2_KEY,
-                    content_type="application/json",
-                    cache_control="no-cache",
-                )
+            r2.upload_bytes_sync(
+                payload,
+                HISTORY_R2_KEY,
+                content_type="application/json",
+                cache_control="no-cache",
             )
             return
     except Exception as exc:

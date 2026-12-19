@@ -178,11 +178,13 @@ jobs:
           R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'newsmacro-media' }}
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
           R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
         run: |
           uv run python -c "import asyncio; from service.export.static_baker import bake_static_payloads; res = asyncio.run(bake_static_payloads(limit=750, feed_limit=56)); print('Baked payloads:', res)"
           uv run python -c "
           import asyncio, json, os, requests
-          from service.instagram.publisher import create_ig_card, _generate_caption
+          from service.instagram.publisher import create_ig_card, _generate_caption, is_instagram_eligible, is_duplicate_instagram_post
           from service.storage.r2_client import get_r2_client
 
           async def build_ig_card():
@@ -196,6 +198,13 @@ jobs:
               p = posts[0]
               pid = p.get('id')
               if not pid:
+                  return
+              if not is_instagram_eligible(p):
+                  print(f'[InstagramPrep] Skipping non-finance/crypto article: {pid}')
+                  return
+              is_dup, reason = is_duplicate_instagram_post(p)
+              if is_dup:
+                  print(f'[InstagramPrep] Skipping duplicate article {pid}: {reason}')
                   return
               local_src = f'../news-macro/public/images/{pid}.jpg'
               src_url = (p.get('image') or p.get('image_url') or '').strip()
@@ -289,6 +298,12 @@ jobs:
           PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GOOGLE_API_KEYS: ${{ secrets.GOOGLE_API_KEYS }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'newsmacro-media' }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://cdn.newsmacro.com' }}
+          R2_ENABLED: ${{ vars.R2_ENABLED || 'true' }}
         run: |
           uv run python -c "
           import json, os

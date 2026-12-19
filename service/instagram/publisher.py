@@ -2,23 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import textwrap
 import time
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from google import genai
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from config.model_pool import get_active_key, get_active_model
+from service.data_cleaning.gemini import are_articles_semantic_duplicates
+from service.storage.r2_client import get_r2_client
 
 GRAPH_API_BASE = "https://graph.facebook.com/v21.0"
 REQUEST_TIMEOUT_SECONDS = 30
 CONTAINER_POLL_SECONDS = 2
 CONTAINER_MAX_POLLS = 15
+IG_HISTORY_R2_KEY = "meta/ig_published_history.json"
+IG_HISTORY_LIMIT = 100
+IG_LOCAL_HISTORY_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "data",
+    "ig_published_history.json",
+)
+ALLOWED_IG_KEYWORDS = ("finance", "economy", "market", "crypto", "bitcoin", "business")
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
@@ -268,8 +280,130 @@ def _wait_for_image_ready(image_url: str, max_wait_seconds: Optional[int] = None
     return False
 
 
+def is_instagram_eligible(article: Dict[str, Any]) -> bool:
+    """Return True if the article belongs to Finance, Economy, Markets, or Crypto."""
+    raw_cat = article.get("category") or ""
+    cat_text = " ".join(raw_cat).lower() if isinstance(raw_cat, list) else str(raw_cat).lower()
+    return any(kw in cat_text for kw in ALLOWED_IG_KEYWORDS)
+
+
+def _norm_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def _load_ig_history() -> List[Dict[str, str]]:
+    """Load recently published Instagram post records from R2 (with local fallback)."""
+    try:
+        r2 = get_r2_client()
+        if r2 and r2.is_available:
+            raw = r2.download_bytes_sync(IG_HISTORY_R2_KEY)
+            if raw:
+                parsed = json.loads(raw.decode("utf-8"))
+                if isinstance(parsed, list):
+                    return parsed[-IG_HISTORY_LIMIT:]
+    except Exception as exc:
+        logging.debug("[InstagramPublish] R2 IG history load skipped: %s", exc)
+
+    if os.path.exists(IG_LOCAL_HISTORY_PATH):
+        try:
+            with open(IG_LOCAL_HISTORY_PATH, "r", encoding="utf-8") as f:
+                parsed = json.load(f)
+                if isinstance(parsed, list):
+                    return parsed[-IG_HISTORY_LIMIT:]
+        except Exception:
+            pass
+    return []
+
+
+def _save_ig_history(entries: List[Dict[str, str]]) -> None:
+    """Persist trimmed Instagram publish history to R2 (and local fallback)."""
+    trimmed = entries[-IG_HISTORY_LIMIT:]
+    payload = json.dumps(trimmed, ensure_ascii=False, indent=2).encode("utf-8")
+    try:
+        r2 = get_r2_client()
+        if r2 and r2.is_available:
+            r2.upload_bytes_sync(
+                payload,
+                IG_HISTORY_R2_KEY,
+                content_type="application/json",
+                cache_control="no-cache",
+            )
+            return
+    except Exception as exc:
+        logging.warning("[InstagramPublish] Failed saving R2 IG history: %s", exc)
+
+    try:
+        os.makedirs(os.path.dirname(IG_LOCAL_HISTORY_PATH), exist_ok=True)
+        with open(IG_LOCAL_HISTORY_PATH, "wb") as f:
+            f.write(payload)
+    except Exception:
+        pass
+
+
+def _fetch_recent_ig_media(ig_user_id: str, access_token: str, limit: int = 15) -> List[Dict[str, str]]:
+    """Query recent captions on the live Instagram account as an upstream safety net."""
+    if not ig_user_id or not access_token:
+        return []
+    try:
+        resp = requests.get(
+            f"{GRAPH_API_BASE}/{ig_user_id}/media",
+            params={"fields": "id,caption,timestamp", "limit": limit, "access_token": access_token},
+            timeout=15,
+        )
+        if resp.status_code >= 400:
+            logging.debug("[InstagramPublish] Recent media lookup returned %s", resp.status_code)
+            return []
+        return resp.json().get("data", []) or []
+    except Exception as exc:
+        logging.debug("[InstagramPublish] Recent media lookup skipped: %s", exc)
+        return []
+
+
+def is_duplicate_instagram_post(
+    article: Dict[str, Any],
+    ig_user_id: Optional[str] = None,
+    access_token: Optional[str] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+    live_media: Optional[List[Dict[str, str]]] = None,
+) -> Tuple[bool, str]:
+    """Check R2 history and live Instagram feed for exact ID, title, or semantic duplicates."""
+    post_id = str(article.get("id") or article.get("slug") or "").strip()
+    title = (article.get("title") or "").strip()
+    desc = (article.get("description") or article.get("excerpt") or "").strip()
+    norm_title = _norm_text(title)
+    probe_doc = {"title": title, "description": desc}
+
+    records = history if history is not None else _load_ig_history()
+    for rec in records:
+        rec_id = str(rec.get("id") or "").strip()
+        if post_id and rec_id and post_id == rec_id:
+            return True, f"already published (id={post_id})"
+        rec_title = str(rec.get("title") or "").strip()
+        if norm_title and rec_title and norm_title == _norm_text(rec_title):
+            return True, f"exact headline match ('{rec_title}')"
+        if are_articles_semantic_duplicates(probe_doc, {"title": rec_title, "description": rec.get("description", "")}):
+            return True, f"semantic duplicate of recent IG post ('{rec_title}')"
+
+    uid = ig_user_id or os.getenv("IG_USER_ID") or os.getenv("INSTAGRAM_ACCOUNT_ID")
+    tok = access_token or os.getenv("PAGE_ACCESS_TOKEN") or os.getenv("INSTAGRAM_ACCESS_TOKEN")
+    recent_live = live_media if live_media is not None else _fetch_recent_ig_media(uid, tok, limit=15)
+    for item in recent_live:
+        caption = (item.get("caption") or "").strip()
+        if not caption:
+            continue
+        cap_lines = [line.strip() for line in caption.splitlines() if line.strip() and not line.strip().startswith("#")]
+        first_line = cap_lines[0] if cap_lines else ""
+        cap_norm = _norm_text(caption)
+        if norm_title and len(norm_title) >= 12 and norm_title in cap_norm:
+            return True, f"already live on Instagram (media_id={item.get('id')})"
+        if first_line and are_articles_semantic_duplicates(probe_doc, {"title": first_line, "description": caption[:400]}):
+            return True, f"semantic match with live Instagram post (media_id={item.get('id')})"
+
+    return False, ""
+
+
 def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
-    """Publish generated articles with images to Instagram. Returns count of published posts."""
+    """Publish unique, category-eligible articles to Instagram. Returns count of published posts."""
     ig_user_id = os.getenv("IG_USER_ID") or os.getenv("INSTAGRAM_ACCOUNT_ID")
     access_token = os.getenv("PAGE_ACCESS_TOKEN") or os.getenv("INSTAGRAM_ACCESS_TOKEN")
 
@@ -280,26 +414,35 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
     if not articles:
         return 0
 
-    allowed_keywords = ("finance", "economy", "market", "crypto", "bitcoin", "business")
     filtered_articles = []
     for article in articles:
-        raw_cat = article.get("category") or ""
-        cat_text = " ".join(raw_cat).lower() if isinstance(raw_cat, list) else str(raw_cat).lower()
-        if any(kw in cat_text for kw in allowed_keywords):
+        if is_instagram_eligible(article):
             filtered_articles.append(article)
         else:
-            logging.info("[InstagramPublish] Skipping non-finance/crypto article (%s): %s", cat_text, article.get("title"))
+            logging.info("[InstagramPublish] Skipping non-finance/crypto article: %s", article.get("title"))
 
     if not filtered_articles:
         logging.info("[InstagramPublish] No finance/economy/crypto articles to publish.")
         return 0
 
-    articles = filtered_articles
+    history = _load_ig_history()
+    live_media = _fetch_recent_ig_media(ig_user_id, access_token, limit=15)
 
-    logging.info("[InstagramPublish] Waiting for Vercel deployment to serve new images...")
+    logging.info("[InstagramPublish] Waiting for CDN deployment to serve new images...")
 
     published_count = 0
-    for article in articles:
+    for article in filtered_articles:
+        is_dup, reason = is_duplicate_instagram_post(
+            article,
+            ig_user_id=ig_user_id,
+            access_token=access_token,
+            history=history,
+            live_media=live_media,
+        )
+        if is_dup:
+            logging.info("[InstagramPublish] Skipping duplicate Instagram post '%s': %s", article.get("title"), reason)
+            continue
+
         image_url = (article.get("image_url") or article.get("image") or "").strip()
         if not image_url or not image_url.startswith(("http://", "https://")):
             logging.warning("[InstagramPublish] Skipping article without public image_url: %s", article.get("title"))
@@ -309,7 +452,6 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             logging.warning("[InstagramPublish] Skipping unsupported SVG image_url: %s", image_url)
             continue
 
-        # Wait for the image URL to become reachable (short bounded poll, not blind 300s sleep)
         if not _wait_for_image_ready(image_url):
             logging.warning(
                 "[InstagramPublish] Skipping article due to unavailable image_url: %s", article.get("title")
@@ -321,6 +463,16 @@ def publish_articles_to_instagram(articles: List[Dict[str, Any]]) -> int:
             ig_media_id = _publish_single_post(ig_user_id, access_token, image_url, caption)
             logging.info("[InstagramPublish] Published to Instagram (media_id=%s): %s", ig_media_id, article.get("title"))
             published_count += 1
+            entry = {
+                "id": str(article.get("id") or article.get("slug") or ""),
+                "title": (article.get("title") or "")[:200],
+                "description": (article.get("description") or article.get("excerpt") or "")[:400],
+                "ig_media_id": str(ig_media_id or ""),
+                "published_at": datetime.now(timezone.utc).isoformat(),
+            }
+            history.append(entry)
+            live_media.append({"id": str(ig_media_id or ""), "caption": caption})
+            _save_ig_history(history)
         except Exception as pub_err:
             logging.error("[InstagramPublish] Failed to publish '%s' (%s): %s", article.get("title"), image_url, pub_err)
 

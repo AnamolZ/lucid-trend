@@ -4,6 +4,8 @@ Provides async operations for uploading, downloading, and managing media assets
 in Cloudflare R2 buckets. Uses aioboto3 for non-blocking I/O.
 """
 
+import asyncio
+import concurrent.futures
 import os
 import logging
 import mimetypes
@@ -337,6 +339,34 @@ class R2Client:
                     return await stream.read()
         except Exception:
             return None
+
+    @staticmethod
+    def _run_sync(coro):
+        """Run an async R2 coroutine safely from synchronous code."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop and loop.is_running():
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(asyncio.run, coro).result(timeout=25)
+        return asyncio.run(coro)
+
+    def download_bytes_sync(self, key: str) -> Optional[bytes]:
+        """Synchronous wrapper around download_bytes."""
+        return self._run_sync(self.download_bytes(key))
+
+    def upload_bytes_sync(
+        self,
+        data: bytes,
+        key: str,
+        content_type: Optional[str] = None,
+        cache_control: str = "public, max-age=31536000, immutable",
+    ) -> str:
+        """Synchronous wrapper around upload_bytes."""
+        return self._run_sync(
+            self.upload_bytes(data, key, content_type=content_type, cache_control=cache_control)
+        )
 
     async def object_exists(self, key: str) -> bool:
         """Check if an object exists in R2."""
